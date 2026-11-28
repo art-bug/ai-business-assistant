@@ -3,7 +3,6 @@ import type { Language, ToolContextId } from './types';
 export const I18N = {
   ru: {
     appName: 'FocusDesk',
-    appSubtitle: 'Рабочее пространство ассистента',
     admin: 'Админка',
     settings: 'Настройки',
     backToWorkspace: 'В рабочую область',
@@ -42,7 +41,6 @@ export const I18N = {
   },
   en: {
     appName: 'FocusDesk',
-    appSubtitle: 'Personal Assistant Workspace',
     admin: 'Admin Logs',
     settings: 'Settings',
     backToWorkspace: 'Back to Workspace',

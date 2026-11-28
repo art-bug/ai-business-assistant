@@ -801,3 +801,155 @@ export async function fetchPublicGoogleDocument(rawUrl: string): Promise<{
     canonicalUrl: info.viewUrl,
   };
 }
+
+// ============================================================================
+// MCP (Model Context Protocol) HTTP / JSON-RPC Client
+// ============================================================================
+
+export interface McpToolDefinition {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+export function validateMcpServerUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Некорректный URL MCP-сервера');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('MCP-сервер должен использовать http:// или https://');
+  }
+  const host = parsed.hostname.toLowerCase();
+  const blockedHosts = ['169.254.169.254', 'metadata.google.internal', '0.0.0.0'];
+  if (
+    blockedHosts.includes(host) ||
+    host.startsWith('169.254.') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    host === '127.0.0.1' ||
+    host === 'localhost' ||
+    host === '::1'
+  ) {
+    throw new Error('Укажите публичный URL внешнего MCP-сервера');
+  }
+  return parsed.toString();
+}
+
+async function mcpJsonRpcRequest(
+  mcpUrl: string,
+  method: string,
+  params: Record<string, unknown>,
+  sessionId?: string,
+): Promise<{ result: unknown; sessionId?: string }> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+  };
+  if (sessionId) {
+    headers['mcp-session-id'] = sessionId;
+  }
+
+  const res = await fetch(mcpUrl, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: Date.now(),
+      method,
+      params,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`MCP сервер (${res.status}): ${errText || res.statusText}`);
+  }
+
+  const nextSession = res.headers.get('mcp-session-id') || sessionId;
+  const contentType = res.headers.get('content-type') || '';
+  const rawBody = await res.text();
+
+  if (contentType.includes('text/event-stream')) {
+    const dataLines = rawBody
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => l.slice(5).trim())
+      .filter((l) => l && l !== '[DONE]');
+    for (let i = dataLines.length - 1; i >= 0; i--) {
+      try {
+        const parsed = JSON.parse(dataLines[i]) as {
+          result?: unknown;
+          error?: { message?: string };
+        };
+        if (parsed.error) throw new Error(parsed.error.message || 'MCP error');
+        if (parsed.result !== undefined) {
+          return { result: parsed.result, sessionId: nextSession };
+        }
+      } catch (e) {
+        if (e instanceof Error && e.message !== 'Unexpected end of JSON input') {
+          throw e;
+        }
+      }
+    }
+    throw new Error('MCP сервер вернул пустой SSE-поток');
+  }
+
+  const parsed = JSON.parse(rawBody) as {
+    result?: unknown;
+    error?: { message?: string };
+  };
+  if (parsed.error) {
+    throw new Error(parsed.error.message || 'Ошибка MCP протокола');
+  }
+  return { result: parsed.result, sessionId: nextSession };
+}
+
+export async function discoverMcpTools(mcpUrl: string): Promise<{
+  tools: McpToolDefinition[];
+  sessionId?: string;
+}> {
+  const safeUrl = validateMcpServerUrl(mcpUrl);
+  if (!safeUrl) return { tools: [] };
+
+  let sessionId: string | undefined;
+  try {
+    const init = await mcpJsonRpcRequest(safeUrl, 'initialize', {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'FocusDesk', version: '1.0.0' },
+    });
+    sessionId = init.sessionId;
+  } catch {
+    // Some stateless HTTP MCP endpoints accept tools/list directly without initialize
+  }
+
+  const listRes = await mcpJsonRpcRequest(safeUrl, 'tools/list', {}, sessionId);
+  const payload = listRes.result as { tools?: McpToolDefinition[] };
+  return {
+    tools: Array.isArray(payload?.tools) ? payload.tools : [],
+    sessionId: listRes.sessionId || sessionId,
+  };
+}
+
+export async function invokeMcpTool(
+  mcpUrl: string,
+  toolName: string,
+  args: Record<string, unknown>,
+  sessionId?: string,
+): Promise<unknown> {
+  const safeUrl = validateMcpServerUrl(mcpUrl);
+  const res = await mcpJsonRpcRequest(
+    safeUrl,
+    'tools/call',
+    { name: toolName, arguments: args },
+    sessionId,
+  );
+  return res.result;
+}
+

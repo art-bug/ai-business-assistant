@@ -12,6 +12,7 @@ import {
   createTodoistTaskApi,
   deleteGoogleCalendarEventApi,
   deleteTodoistTaskApi,
+  discoverMcpTools,
   exchangeGoogleAuthCode,
   fetchGoogleCalendarEvents,
   fetchPublicGoogleDocument,
@@ -19,6 +20,7 @@ import {
   toggleTodoistTaskApi,
   transcribeAudioWithOpenAi,
   updateTodoistTaskApi,
+  validateMcpServerUrl,
   verifyGoogleCalendarConnection,
   verifyOpenAiEcho,
 } from './server/integrations.ts';
@@ -68,12 +70,25 @@ async function startServer() {
   // Settings & Verification
   // =========================================================================
   app.post('/api/settings/openai', (req, res) => {
-    const { apiKey, openaiModel, openaiCheckModel } = req.body as {
+    const { apiKey, openaiModel, openaiCheckModel, mcpServerUrl } = req.body as {
       apiKey?: string;
       openaiModel?: string;
       openaiCheckModel?: string;
+      mcpServerUrl?: string;
     };
     const db = store.getDb();
+    try {
+      if (typeof mcpServerUrl === 'string') {
+        db.settings.openaiMcpServerUrl = mcpServerUrl.trim()
+          ? validateMcpServerUrl(mcpServerUrl)
+          : '';
+      }
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
     if (typeof apiKey === 'string' && apiKey.trim()) {
       db.settings.secrets.openaiApiKeyEnc = encryptSecret(apiKey.trim());
       db.settings.openaiVerified = false;
@@ -89,7 +104,9 @@ async function startServer() {
     store.addLog({
       module: 'settings',
       actionType: 'Сохранение настроек OpenAI',
-      decisionSummary: 'Обновлены параметры доступа OpenAI',
+      decisionSummary: db.settings.openaiMcpServerUrl
+        ? `Обновлены параметры OpenAI и MCP (${db.settings.openaiMcpServerUrl})`
+        : 'Обновлены параметры доступа OpenAI',
       reasoningSummary: 'Токен зашифрован AES-256-GCM и сохранён исключительно на сервере.',
       toolsCalledRu: ['Сохранение настроек'],
       status: 'info',
@@ -103,13 +120,30 @@ async function startServer() {
   });
 
   app.post('/api/settings/openai/verify', async (req, res) => {
-    const { apiKey, checkModel } = req.body as { apiKey?: string; checkModel?: string };
+    const { apiKey, checkModel, mcpServerUrl } = req.body as {
+      apiKey?: string;
+      checkModel?: string;
+      mcpServerUrl?: string;
+    };
     const db = store.getDb();
     if (typeof apiKey === 'string' && apiKey.trim()) {
       db.settings.secrets.openaiApiKeyEnc = encryptSecret(apiKey.trim());
     }
     if (typeof checkModel === 'string' && checkModel.trim()) {
       db.settings.openaiCheckModel = checkModel.trim();
+    }
+    if (typeof mcpServerUrl === 'string') {
+      try {
+        db.settings.openaiMcpServerUrl = mcpServerUrl.trim()
+          ? validateMcpServerUrl(mcpServerUrl)
+          : '';
+      } catch (err) {
+        res.status(400).json({
+          ok: false,
+          message: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
     }
     const keyToUse = store.getOpenAiKey();
     if (!keyToUse) {
@@ -118,10 +152,25 @@ async function startServer() {
     }
     const modelToVerify = db.settings.openaiCheckModel || 'gpt-6-luna';
     const result = await verifyOpenAiEcho(keyToUse, modelToVerify);
+
+    let mcpSuffix = '';
+    if (db.settings.openaiMcpServerUrl) {
+      try {
+        const mcp = await discoverMcpTools(db.settings.openaiMcpServerUrl);
+        mcpSuffix = ` | MCP подключен (инструментов: ${mcp.tools.length})`;
+      } catch (err) {
+        mcpSuffix = ` | Ошибка MCP: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    }
+
     db.settings.openaiVerified = result.ok;
-    db.settings.openaiVerifyMessage = result.message;
+    db.settings.openaiVerifyMessage = `${result.message}${mcpSuffix}`;
     store.saveDb();
-    res.json({ ...result, settings: store.getPublicSettingsStatus() });
+    res.json({
+      ...result,
+      message: db.settings.openaiVerifyMessage,
+      settings: store.getPublicSettingsStatus(),
+    });
   });
 
   app.post('/api/settings/todoist', (req, res) => {

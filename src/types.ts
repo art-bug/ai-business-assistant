@@ -234,6 +234,7 @@ export interface SettingsStatus {
   openaiKeyMasked: string;
   openaiModel: string;
   openaiCheckModel: string;
+  openaiMcpServerUrl: string;
   openaiVerified: boolean;
   openaiVerifyMessage: string;
   hasTodoistToken: boolean;

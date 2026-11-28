@@ -30,6 +30,9 @@ export function SettingsView({
   const [openaiCheckModel, setOpenaiCheckModel] = useState(
     settings.openaiCheckModel || 'gpt-6-luna',
   );
+  const [mcpServerUrl, setMcpServerUrl] = useState(
+    settings.openaiMcpServerUrl || '',
+  );
   const [openaiBusy, setOpenaiBusy] = useState(false);
   const [openaiStatusText, setOpenaiStatusText] = useState(
     settings.openaiVerifyMessage || '',
@@ -107,12 +110,22 @@ export function SettingsView({
           apiKey: openaiToken.trim() || undefined,
           openaiModel,
           openaiCheckModel,
+          mcpServerUrl,
         }),
       });
-      const data = (await res.json()) as { settings: SettingsStatus };
-      onSettingsUpdated(data.settings);
+      const data = (await res.json()) as { settings?: SettingsStatus; error?: string };
+      if (!res.ok) {
+        setOpenaiStatusOk(false);
+        setOpenaiStatusText(data.error || 'Ошибка сохранения настроек OpenAI');
+        return;
+      }
+      if (data.settings) onSettingsUpdated(data.settings);
       setOpenaiToken('');
-      setOpenaiStatusText('Токен OpenAI сохранён на сервере');
+      setOpenaiStatusText(
+        mcpServerUrl.trim()
+          ? 'Токен OpenAI и MCP-сервер сохранены на сервере'
+          : 'Токен OpenAI сохранён на сервере',
+      );
       setOpenaiStatusOk(null);
       onLogRefresh();
     } finally {
@@ -129,6 +142,7 @@ export function SettingsView({
         body: JSON.stringify({
           apiKey: openaiToken.trim() || undefined,
           checkModel: openaiCheckModel,
+          mcpServerUrl,
         }),
       });
       const data = (await res.json()) as {
@@ -347,6 +361,22 @@ export function SettingsView({
                 </button>
               </div>
 
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  MCP-сервер для OpenAI (URL, необязательно)
+                </label>
+                <input
+                  type="url"
+                  value={mcpServerUrl}
+                  onChange={(e) => setMcpServerUrl(e.target.value)}
+                  placeholder="https://mcp.example.com/sse"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Если указан URL, агент подключает инструменты MCP-сервера при каждом запросе.
+                </p>
+              </div>
+
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Проверка отправляет эхо-запрос к модели <span className="font-mono">{openaiCheckModel}</span>.
               </p>
@@ -555,28 +585,36 @@ export function SettingsView({
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   Рабочая модель OpenAI для диалогов и анализа
                 </label>
-                <input
-                  type="text"
+                <select
                   value={openaiModel}
                   onChange={(e) => setOpenaiModel(e.target.value)}
-                  placeholder="gpt-4o"
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono"
-                />
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Например: gpt-4o, gpt-4.1, gpt-5 или gpt-6-luna.
-                </p>
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono outline-none focus:border-blue-500"
+                >
+                  <option value="gpt-4o">gpt-4o</option>
+                  <option value="gpt-4.1">gpt-4.1</option>
+                  <option value="gpt-4.1-mini">gpt-4.1-mini</option>
+                  <option value="gpt-4o-mini">gpt-4o-mini</option>
+                  <option value="gpt-5">gpt-5</option>
+                  <option value="gpt-6-luna">gpt-6-luna</option>
+                  <option value="o3-mini">o3-mini</option>
+                </select>
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                   Модель для эхо-проверки токена
                 </label>
-                <input
-                  type="text"
+                <select
                   value={openaiCheckModel}
                   onChange={(e) => setOpenaiCheckModel(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono"
-                />
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono outline-none focus:border-blue-500"
+                >
+                  <option value="gpt-6-luna">gpt-6-luna</option>
+                  <option value="gpt-4o">gpt-4o</option>
+                  <option value="gpt-4.1">gpt-4.1</option>
+                  <option value="gpt-5">gpt-5</option>
+                  <option value="gpt-4o-mini">gpt-4o-mini</option>
+                </select>
               </div>
 
               <button

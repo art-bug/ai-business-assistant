@@ -297,7 +297,7 @@ export default function App() {
     ? activeChat.kind === 'tool' && activeChat.toolId
       ? I18N[language].tools[activeChat.toolId]
       : activeChat.title
-    : I18N[language].appSubtitle;
+    : '';
 
   if (loading || !settings) {
     return (

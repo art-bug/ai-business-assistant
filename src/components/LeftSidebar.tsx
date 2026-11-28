@@ -90,51 +90,8 @@ export function LeftSidebar({
       style={{ width: `${widthPercent}%` }}
       className="h-full shrink-0 flex flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none overflow-hidden"
     >
-      {/* Top sidebar header with title and Admin / Settings icon buttons */}
-      <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
-              {t.appSubtitle}
-            </h2>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() =>
-              onViewModeChange(viewMode === 'admin' ? 'workspace' : 'admin')
-            }
-            className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-              viewMode === 'admin'
-                ? 'bg-orange-600 text-white'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-700'
-            }`}
-          >
-            <Activity className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{t.admin}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              onViewModeChange(viewMode === 'settings' ? 'workspace' : 'settings')
-            }
-            className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-              viewMode === 'settings'
-                ? 'bg-blue-600 text-white'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-700'
-            }`}
-          >
-            <Settings className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{t.settings}</span>
-          </button>
-        </div>
-      </div>
-
       {/* 2 Tabs: Chats | Tools */}
-      <div className="px-3 pt-2.5 pb-2">
+      <div className="px-3 pt-3 pb-2 border-b border-slate-200 dark:border-slate-800">
         <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
           <button
             type="button"
@@ -168,18 +125,9 @@ export function LeftSidebar({
       </div>
 
       {/* Tab Content */}
-      <div className="flex-1 overflow-y-auto px-3 pb-3">
+      <div className="flex-1 overflow-y-auto px-3 py-2.5">
         {leftTab === 'chats' ? (
           <div className="space-y-1.5">
-            <button
-              type="button"
-              onClick={onCreateChat}
-              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-dashed border-blue-500/50 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-xs font-medium transition-colors cursor-pointer mb-2"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{t.newChat}</span>
-            </button>
-
             {generalChats.map((chat) => {
               const isActive = viewMode === 'workspace' && activeChatId === chat.id;
               const isRenaming = renamingId === chat.id;
@@ -295,6 +243,52 @@ export function LeftSidebar({
             })}
           </div>
         )}
+      </div>
+
+      {/* Bottom Actions: New Chat (in Chats tab) + Admin & Settings */}
+      <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2 shrink-0 bg-white dark:bg-slate-900">
+        {leftTab === 'chats' && (
+          <button
+            type="button"
+            onClick={onCreateChat}
+            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-dashed border-blue-500/50 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-xs font-medium transition-colors cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{t.newChat}</span>
+          </button>
+        )}
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              onViewModeChange(viewMode === 'admin' ? 'workspace' : 'admin')
+            }
+            className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              viewMode === 'admin'
+                ? 'bg-orange-600 text-white'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-700'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{t.admin}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              onViewModeChange(viewMode === 'settings' ? 'workspace' : 'settings')
+            }
+            className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              viewMode === 'settings'
+                ? 'bg-blue-600 text-white'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-700'
+            }`}
+          >
+            <Settings className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{t.settings}</span>
+          </button>
+        </div>
       </div>
     </aside>
   );

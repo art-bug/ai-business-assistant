@@ -17,9 +17,11 @@ import type {
 import {
   createGoogleCalendarEventApi,
   createTodoistTaskApi,
+  discoverMcpTools,
   fetchGoogleCalendarEvents,
   fetchPublicGoogleDocument,
   fetchTodoistWorkspaceData,
+  invokeMcpTool,
   toggleTodoistTaskApi,
 } from './integrations.ts';
 import { calculateCostUsd, convertUsdToRub, roundDurationSec } from './pricing.ts';
@@ -465,12 +467,51 @@ export async function runAgentTurn(params: {
   let totalCompletionTokens = 0;
   let finalReplyText = '';
 
+  // Load external MCP tools if MCP server URL is configured
+  const mcpServerUrl = (db.settings.openaiMcpServerUrl || '').trim();
+  const mcpToolMap = new Map<string, { rawName: string; sessionId?: string }>();
+  const activeTools: ChatCompletionTool[] = [...AGENT_TOOLS];
+  if (mcpServerUrl) {
+    try {
+      const mcp = await discoverMcpTools(mcpServerUrl);
+      for (const mt of mcp.tools) {
+        const safeFnName = `mcp__${mt.name.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        mcpToolMap.set(safeFnName, { rawName: mt.name, sessionId: mcp.sessionId });
+        activeTools.push({
+          type: 'function',
+          function: {
+            name: safeFnName,
+            description: mt.description || `Внешний MCP-инструмент ${mt.name}`,
+            parameters: mt.inputSchema || { type: 'object', properties: {} },
+          },
+        });
+      }
+      if (mcp.tools.length > 0) {
+        reasoningSteps.push({
+          id: `rs-mcp-init`,
+          stepTitle: 'Подключение инструментов MCP-сервера',
+          toolNameRu: 'Подключение MCP-сервера',
+          thought: `Обнаружены внешние инструменты на MCP-сервере (${mcp.tools.length}).`,
+          outcome: mcp.tools.map((t) => t.name).join(', '),
+        });
+      }
+    } catch (err) {
+      reasoningSteps.push({
+        id: `rs-mcp-err`,
+        stepTitle: 'Проверка внешнего MCP-сервера',
+        toolNameRu: 'Подключение MCP-сервера',
+        thought: 'Не удалось получить список инструментов с указанного MCP-сервера.',
+        outcome: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   const maxIterations = 6;
   for (let iter = 0; iter < maxIterations; iter++) {
     const resp = await client.chat.completions.create({
       model,
       messages: openAiMessages,
-      tools: AGENT_TOOLS,
+      tools: activeTools,
       tool_choice: 'auto',
       temperature: 0.3,
     });
@@ -492,7 +533,10 @@ export async function runAgentTurn(params: {
       for (const tc of msg.tool_calls) {
         if (tc.type !== 'function') continue;
         const fnName = tc.function.name;
-        const labelRu = TOOL_LABELS_RU[fnName] || fnName;
+        const mcpEntry = mcpToolMap.get(fnName);
+        const labelRu = mcpEntry
+          ? `Внешний MCP-инструмент (${mcpEntry.rawName})`
+          : TOOL_LABELS_RU[fnName] || fnName;
         if (!toolsCalledRu.includes(labelRu)) toolsCalledRu.push(labelRu);
 
         let args: Record<string, unknown> = {};
@@ -736,8 +780,18 @@ export async function runAgentTurn(params: {
               toolResult = { ok: true, artifactId: art.id };
               break;
             }
-            default:
-              toolResult = { error: `Неизвестный инструмент: ${fnName}` };
+            default: {
+              if (mcpEntry && mcpServerUrl) {
+                toolResult = await invokeMcpTool(
+                  mcpServerUrl,
+                  mcpEntry.rawName,
+                  args,
+                  mcpEntry.sessionId,
+                );
+              } else {
+                toolResult = { error: `Неизвестный инструмент: ${fnName}` };
+              }
+            }
           }
         } catch (err) {
           toolResult = { error: err instanceof Error ? err.message : String(err) };

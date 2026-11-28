@@ -25,6 +25,7 @@ export interface StoredSecrets {
 export interface StoredSettings {
   openaiModel: string;
   openaiCheckModel: string;
+  openaiMcpServerUrl: string;
   openaiVerified: boolean;
   openaiVerifyMessage: string;
   todoistVerified: boolean;
@@ -752,6 +753,7 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
     settings: {
       openaiModel: 'gpt-4o',
       openaiCheckModel: 'gpt-6-luna',
+      openaiMcpServerUrl: '',
       openaiVerified: Boolean(envOpenai),
       openaiVerifyMessage: envOpenai ? 'Задан из переменной окружения' : '',
       todoistVerified: false,
@@ -912,6 +914,7 @@ class WorkspaceStore {
       openaiKeyMasked: maskSecret(openai),
       openaiModel: this.db.settings.openaiModel || 'gpt-4o',
       openaiCheckModel: this.db.settings.openaiCheckModel || 'gpt-6-luna',
+      openaiMcpServerUrl: this.db.settings.openaiMcpServerUrl || '',
       openaiVerified: this.db.settings.openaiVerified,
       openaiVerifyMessage: this.db.settings.openaiVerifyMessage,
       hasTodoistToken: Boolean(todoist),
