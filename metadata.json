@@ -1,0 +1,6 @@
+{
+  "name": "FocusDesk",
+  "description": "Personal AI workspace with tasks, calendar, RAG documents, meeting analysis, and decision/cost audit logs.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

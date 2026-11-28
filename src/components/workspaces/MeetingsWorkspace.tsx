@@ -1,0 +1,322 @@
+import {
+  CalendarClock,
+  CheckCircle2,
+  FileAudio,
+  FileText,
+  FileVideo,
+  Loader2,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { useRef, useState } from 'react';
+import type { ChatMessage, Language, MeetingItem, SuggestedTask } from '../../types';
+
+interface MeetingsWorkspaceProps {
+  language: Language;
+  meetings: MeetingItem[];
+  onMeetingsUpdated: (payload: {
+    meetings: MeetingItem[];
+    suggestedTasks?: SuggestedTask[];
+    meetingsChatMessages?: ChatMessage[];
+    ragChunkCount?: number;
+  }) => void;
+  onLogRefresh: () => void;
+}
+
+export function MeetingsWorkspace({
+  language,
+  meetings,
+  onMeetingsUpdated,
+  onLogRefresh,
+}: MeetingsWorkspaceProps) {
+  const [selectedMeetingId, setSelectedMeetingId] = useState<string>(meetings[0]?.id || '');
+  const [dragging, setDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const selectedMeeting =
+    meetings.find((m) => m.id === selectedMeetingId) || meetings[0];
+
+  const handleUploadFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setUploading(true);
+    setUploadError(null);
+
+    try {
+      const fd = new FormData();
+      Array.from(fileList).forEach((f) => fd.append('files', f));
+      const res = await fetch('/api/meetings/upload', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = (await res.json()) as {
+        meetings?: MeetingItem[];
+        errors?: string[];
+        suggestedTasks?: SuggestedTask[];
+        meetingsChatMessages?: ChatMessage[];
+        ragChunkCount?: number;
+        error?: string;
+      };
+      if (!res.ok && (!data.meetings || data.meetings.length === 0)) {
+        throw new Error(
+          data.errors?.join('; ') || data.error || 'Не удалось обработать файлы совещания',
+        );
+      }
+      if (data.errors && data.errors.length > 0) {
+        setUploadError(data.errors.join('; '));
+      }
+      const created = data.meetings || [];
+      const nextList = [...created, ...meetings];
+      onMeetingsUpdated({
+        meetings: nextList,
+        suggestedTasks: data.suggestedTasks,
+        meetingsChatMessages: data.meetingsChatMessages,
+        ragChunkCount: data.ragChunkCount,
+      });
+      if (created[0]) {
+        setSelectedMeetingId(created[0].id);
+      }
+      onLogRefresh();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleDeleteMeeting = async (id: string) => {
+    const res = await fetch(`/api/meetings/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    const data = (await res.json()) as { ragChunkCount?: number };
+    const remaining = meetings.filter((m) => m.id !== id);
+    onMeetingsUpdated({
+      meetings: remaining,
+      ragChunkCount: data.ragChunkCount,
+    });
+    if (selectedMeetingId === id) {
+      setSelectedMeetingId(remaining[0]?.id || '');
+    }
+  };
+
+  return (
+    <div className="h-full flex flex-col overflow-hidden bg-white dark:bg-slate-900">
+      {/* Top Upload Button + Persistent Drag-and-Drop Dropzone */}
+      <div className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-3 shrink-0">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100">
+              {language === 'ru' ? 'Совещания и расшифровки' : 'Meetings & Transcripts'}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {language === 'ru'
+                ? 'Загруженные встречи попадают в RAG, создают предложения задач и документы в чате'
+                : 'Uploaded meetings index into RAG and propose tasks & documents'}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-medium cursor-pointer shrink-0"
+          >
+            {uploading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Upload className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {uploading
+                ? 'Обработка...'
+                : language === 'ru'
+                  ? 'Загрузить совещание'
+                  : 'Upload Meeting'}
+            </span>
+          </button>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept="audio/*,video/*,.mp3,.wav,.m4a,.mp4,.mov,.webm,.txt,.md,.srt,.vtt"
+            className="hidden"
+            onChange={(e) => handleUploadFiles(e.target.files)}
+          />
+        </div>
+
+        {/* Always-ready Drag & Drop area for effortless demos without Explorer */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            handleUploadFiles(e.dataTransfer.files);
+          }}
+          className={`rounded-xl border-2 border-dashed px-4 py-3 text-center transition-colors ${
+            dragging
+              ? 'border-orange-500 bg-orange-50/70 dark:bg-orange-950/30'
+              : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/50 hover:border-blue-400'
+          }`}
+        >
+          <p className="text-xs text-slate-600 dark:text-slate-300">
+            {uploading
+              ? 'Идет транскрибация аудио/видео на сервере и поиск дублей задач...'
+              : language === 'ru'
+                ? 'Перетащите сюда один или несколько файлов (аудио, видео или готовый транскрипт .txt / .md / .srt)'
+                : 'Drag and drop one or multiple audio, video, or transcript files here'}
+          </p>
+        </div>
+
+        {uploadError && (
+          <div className="p-2.5 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
+            {uploadError}
+          </div>
+        )}
+      </div>
+
+      {/* 2-pane split (List + Detail = 4th visual column on screen) */}
+      <div className="flex-1 flex overflow-hidden">
+        {/* Column 3: Meetings List */}
+        <div className="w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 overflow-y-auto p-3 space-y-1.5">
+          {meetings.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-400">
+              Список совещаний пуст
+            </div>
+          ) : (
+            meetings.map((mtg) => {
+              const active = selectedMeeting?.id === mtg.id;
+              const Icon =
+                mtg.mediaType === 'video'
+                  ? FileVideo
+                  : mtg.mediaType === 'audio'
+                    ? FileAudio
+                    : FileText;
+              return (
+                <div
+                  key={mtg.id}
+                  onClick={() => setSelectedMeetingId(mtg.id)}
+                  className={`p-3 rounded-lg cursor-pointer transition-colors group border ${
+                    active
+                      ? 'bg-white dark:bg-slate-900 border-blue-300 dark:border-blue-800 shadow-xs'
+                      : 'border-transparent hover:bg-slate-200/60 dark:hover:bg-slate-800/70'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <Icon className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
+                      <span className="text-xs font-medium text-slate-900 dark:text-slate-100 line-clamp-2">
+                        {mtg.title}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteMeeting(mtg.id);
+                      }}
+                      className="p-0.5 text-slate-400 hover:text-red-600 opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-1.5 font-mono">
+                    <span>
+                      {new Date(mtg.startedAt).toLocaleDateString('ru-RU', {
+                        day: '2-digit',
+                        month: '2-digit',
+                      })}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{mtg.durationLabel}</span>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Column 4: Selected Meeting Summary & Transcript */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {selectedMeeting ? (
+            <>
+              <div className="border-b border-slate-200 dark:border-slate-800 pb-3">
+                <h3 className="font-display font-semibold text-base text-slate-900 dark:text-slate-100">
+                  {selectedMeeting.title}
+                </h3>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  <span className="inline-flex items-center gap-1 font-mono">
+                    <CalendarClock className="w-3.5 h-3.5 text-blue-600" />
+                    {new Date(selectedMeeting.startedAt).toLocaleString('ru-RU', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      year: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>{selectedMeeting.durationLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{selectedMeeting.fileName}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono">{selectedMeeting.chunkCount} RAG чанков</span>
+                </div>
+              </div>
+
+              {/* Short Summary */}
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Краткое содержание
+                </div>
+                <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                  {selectedMeeting.summary}
+                </p>
+              </div>
+
+              {/* Key Decisions */}
+              {selectedMeeting.keyDecisions.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Ключевые договоренности
+                  </div>
+                  <ul className="space-y-1.5">
+                    {selectedMeeting.keyDecisions.map((dec, i) => (
+                      <li
+                        key={i}
+                        className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
+                        <span>{dec}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Full Transcript */}
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Транскрибированный текст
+                </div>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed font-sans">
+                  {selectedMeeting.transcript}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="h-full flex items-center justify-center text-xs text-slate-400">
+              Выберите совещание слева или перетащите файл выше
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,1051 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import multer from 'multer';
+import { createServer as createViteServer } from 'vite';
+import { analyzeUploadedMeeting, runAgentTurn } from './server/agent.ts';
+import {
+  buildGoogleOAuthUrl,
+  createGoogleCalendarEventApi,
+  createTodoistTaskApi,
+  deleteGoogleCalendarEventApi,
+  deleteTodoistTaskApi,
+  exchangeGoogleAuthCode,
+  fetchGoogleCalendarEvents,
+  fetchPublicGoogleDocument,
+  fetchTodoistWorkspaceData,
+  toggleTodoistTaskApi,
+  transcribeAudioWithOpenAi,
+  updateTodoistTaskApi,
+  verifyGoogleCalendarConnection,
+  verifyOpenAiEcho,
+} from './server/integrations.ts';
+import { extractTextFromUploadedFile } from './server/parsers.ts';
+import { convertUsdToRub, roundDurationSec } from './server/pricing.ts';
+import { indexContentIntoRag, searchRagChunks } from './server/rag.ts';
+import { encryptSecret, store } from './server/storage.ts';
+import type { ChatMessage, ChatSession, DocumentItem } from './src/types.ts';
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 50 * 1024 * 1024 },
+});
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '10mb' }));
+  app.use(express.urlencoded({ extended: true }));
+
+  // =========================================================================
+  // Bootstrap
+  // =========================================================================
+  app.get('/api/bootstrap', (_req, res) => {
+    const db = store.getDb();
+    res.json({
+      settings: store.getPublicSettingsStatus(),
+      chats: db.chats,
+      messages: db.messages,
+      suggestedTasks: db.suggestedTasks,
+      documents: db.documents,
+      meetings: db.meetings,
+      logs: db.logs,
+      ragChunkCount: store.getChunks().length,
+    });
+  });
+
+  // =========================================================================
+  // Settings & Verification
+  // =========================================================================
+  app.post('/api/settings/openai', (req, res) => {
+    const { apiKey, openaiModel, openaiCheckModel } = req.body as {
+      apiKey?: string;
+      openaiModel?: string;
+      openaiCheckModel?: string;
+    };
+    const db = store.getDb();
+    if (typeof apiKey === 'string' && apiKey.trim()) {
+      db.settings.secrets.openaiApiKeyEnc = encryptSecret(apiKey.trim());
+      db.settings.openaiVerified = false;
+      db.settings.openaiVerifyMessage = 'Токен сохранён, ожидает проверки';
+    }
+    if (typeof openaiModel === 'string' && openaiModel.trim()) {
+      db.settings.openaiModel = openaiModel.trim();
+    }
+    if (typeof openaiCheckModel === 'string' && openaiCheckModel.trim()) {
+      db.settings.openaiCheckModel = openaiCheckModel.trim();
+    }
+    store.saveDb();
+    store.addLog({
+      module: 'settings',
+      actionType: 'Сохранение настроек OpenAI',
+      decisionSummary: 'Обновлены параметры доступа OpenAI',
+      reasoningSummary: 'Токен зашифрован AES-256-GCM и сохранён исключительно на сервере.',
+      toolsCalledRu: ['Сохранение настроек'],
+      status: 'info',
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec: 0.1,
+      costUsd: 0,
+    });
+    res.json({ settings: store.getPublicSettingsStatus() });
+  });
+
+  app.post('/api/settings/openai/verify', async (req, res) => {
+    const { apiKey, checkModel } = req.body as { apiKey?: string; checkModel?: string };
+    const db = store.getDb();
+    if (typeof apiKey === 'string' && apiKey.trim()) {
+      db.settings.secrets.openaiApiKeyEnc = encryptSecret(apiKey.trim());
+    }
+    if (typeof checkModel === 'string' && checkModel.trim()) {
+      db.settings.openaiCheckModel = checkModel.trim();
+    }
+    const keyToUse = store.getOpenAiKey();
+    if (!keyToUse) {
+      res.status(400).json({ ok: false, message: 'Введите токен OpenAI' });
+      return;
+    }
+    const modelToVerify = db.settings.openaiCheckModel || 'gpt-6-luna';
+    const result = await verifyOpenAiEcho(keyToUse, modelToVerify);
+    db.settings.openaiVerified = result.ok;
+    db.settings.openaiVerifyMessage = result.message;
+    store.saveDb();
+    res.json({ ...result, settings: store.getPublicSettingsStatus() });
+  });
+
+  app.post('/api/settings/todoist', (req, res) => {
+    const { token } = req.body as { token?: string };
+    const db = store.getDb();
+    if (typeof token === 'string' && token.trim()) {
+      db.settings.secrets.todoistApiTokenEnc = encryptSecret(token.trim());
+      db.settings.todoistVerified = false;
+      db.settings.todoistVerifyMessage = 'Токен сохранён, ожидает проверки';
+      store.saveDb();
+      store.addLog({
+        module: 'settings',
+        actionType: 'Сохранение токена Todoist',
+        decisionSummary: 'Токен Todoist сохранён на сервере',
+        reasoningSummary: 'Ключ защищен серверным шифрованием.',
+        toolsCalledRu: ['Сохранение настроек'],
+        status: 'info',
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        durationSec: 0.1,
+        costUsd: 0,
+      });
+    }
+    res.json({ settings: store.getPublicSettingsStatus() });
+  });
+
+  app.post('/api/settings/todoist/verify', async (req, res) => {
+    const { token } = req.body as { token?: string };
+    const db = store.getDb();
+    if (typeof token === 'string' && token.trim()) {
+      db.settings.secrets.todoistApiTokenEnc = encryptSecret(token.trim());
+    }
+    const tokenToUse = store.getTodoistToken();
+    if (!tokenToUse) {
+      res.status(400).json({ ok: false, message: 'Введите токен Todoist' });
+      return;
+    }
+    try {
+      const data = await fetchTodoistWorkspaceData(tokenToUse);
+      db.settings.todoistVerified = true;
+      db.settings.todoistVerifyMessage = `Получено задач: ${data.tasks.length}, проектов: ${data.projects.length}`;
+      store.saveDb();
+      res.json({
+        ok: true,
+        message: db.settings.todoistVerifyMessage,
+        projects: data.projects,
+        tasks: data.tasks,
+        settings: store.getPublicSettingsStatus(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      db.settings.todoistVerified = false;
+      db.settings.todoistVerifyMessage = msg;
+      store.saveDb();
+      store.addLog({
+        module: 'settings',
+        actionType: 'Проверка Todoist API',
+        decisionSummary: 'Ошибка проверки токена Todoist',
+        reasoningSummary: msg,
+        toolsCalledRu: ['Проверка доступа Todoist'],
+        status: 'error',
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        durationSec: 0.2,
+        costUsd: 0,
+      });
+      res.status(400).json({
+        ok: false,
+        message: msg,
+        settings: store.getPublicSettingsStatus(),
+      });
+    }
+  });
+
+  app.post('/api/settings/google', (req, res) => {
+    const { clientId, clientSecret, redirectUri } = req.body as {
+      clientId?: string;
+      clientSecret?: string;
+      redirectUri?: string;
+    };
+    const db = store.getDb();
+    if (typeof clientId === 'string') db.settings.googleClientId = clientId.trim();
+    if (typeof clientSecret === 'string' && clientSecret.trim()) {
+      db.settings.secrets.googleClientSecretEnc = encryptSecret(clientSecret.trim());
+    }
+    if (typeof redirectUri === 'string' && redirectUri.trim()) {
+      db.settings.googleRedirectUri = redirectUri.trim();
+    }
+    store.saveDb();
+    store.addLog({
+      module: 'settings',
+      actionType: 'Сохранение настроек Google Calendar',
+      decisionSummary: 'Параметры Google OAuth сохранены на сервере',
+      reasoningSummary: `Client ID и Redirect URI (${db.settings.googleRedirectUri}) обновлены.`,
+      toolsCalledRu: ['Сохранение настроек'],
+      status: 'info',
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec: 0.1,
+      costUsd: 0,
+    });
+    res.json({ settings: store.getPublicSettingsStatus() });
+  });
+
+  app.get('/api/settings/google/auth-url', (_req, res) => {
+    try {
+      const url = buildGoogleOAuthUrl();
+      res.json({ url });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post('/api/settings/google/verify', async (_req, res) => {
+    const result = await verifyGoogleCalendarConnection();
+    res.status(result.ok ? 200 : 400).json({
+      ...result,
+      settings: store.getPublicSettingsStatus(),
+    });
+  });
+
+  app.get(['/auth/google/callback', '/auth/google/callback/'], async (req, res) => {
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const errParam = typeof req.query.error === 'string' ? req.query.error : '';
+    if (errParam || !code) {
+      const msg = escapeHtml(errParam || 'Отсутствует код авторизации Google');
+      res.status(400).send(`
+        <html><body style="font-family:sans-serif;padding:24px;">
+          <p>Ошибка авторизации Google: ${msg}</p>
+          <script>
+            if (window.opener) {
+              window.opener.postMessage({ type: 'GOOGLE_OAUTH_ERROR', message: ${JSON.stringify(msg)} }, '*');
+            }
+          </script>
+        </body></html>
+      `);
+      return;
+    }
+    try {
+      await exchangeGoogleAuthCode(code);
+      res.send(`
+        <html><body style="font-family:sans-serif;padding:24px;">
+          <p>Google Calendar успешно подключен. Окно закроется автоматически.</p>
+          <script>
+            if (window.opener) {
+              window.opener.postMessage({ type: 'GOOGLE_OAUTH_SUCCESS' }, '*');
+              window.close();
+            } else {
+              window.location.href = '/';
+            }
+          </script>
+        </body></html>
+      `);
+    } catch (err) {
+      const msg = escapeHtml(err instanceof Error ? err.message : String(err));
+      res.status(500).send(`
+        <html><body style="font-family:sans-serif;padding:24px;">
+          <p>Не удалось завершить авторизацию: ${msg}</p>
+        </body></html>
+      `);
+    }
+  });
+
+  // =========================================================================
+  // Chats & Agent & Voice & Forms
+  // =========================================================================
+  app.post('/api/chats', (req, res) => {
+    const { title } = req.body as { title?: string };
+    const db = store.getDb();
+    const now = new Date().toISOString();
+    const chat: ChatSession = {
+      id: `chat-${crypto.randomUUID().slice(0, 8)}`,
+      title: title?.trim() || 'Новый чат',
+      kind: 'general',
+      autoTitled: Boolean(title?.trim()),
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.chats.unshift(chat);
+    db.messages[chat.id] = [];
+    store.saveDb();
+    res.json({ chat });
+  });
+
+  app.patch('/api/chats/:id', (req, res) => {
+    const { title } = req.body as { title?: string };
+    const db = store.getDb();
+    const chat = db.chats.find((c) => c.id === req.params.id);
+    if (!chat) {
+      res.status(404).json({ error: 'Чат не найден' });
+      return;
+    }
+    if (title?.trim()) {
+      chat.title = title.trim();
+      chat.autoTitled = true;
+      chat.updatedAt = new Date().toISOString();
+      store.saveDb();
+    }
+    res.json({ chat });
+  });
+
+  app.delete('/api/chats/:id', (req, res) => {
+    const db = store.getDb();
+    const chat = db.chats.find((c) => c.id === req.params.id);
+    if (!chat || chat.kind === 'tool') {
+      res.status(400).json({ error: 'Нельзя удалить системный чат инструмента' });
+      return;
+    }
+    db.chats = db.chats.filter((c) => c.id !== req.params.id);
+    delete db.messages[req.params.id];
+    store.saveDb();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/chats/:id/messages', async (req, res) => {
+    const { text, language } = req.body as { text?: string; language?: 'ru' | 'en' };
+    const db = store.getDb();
+    const chat = db.chats.find((c) => c.id === req.params.id);
+    if (!chat) {
+      res.status(404).json({ error: 'Чат не найден' });
+      return;
+    }
+    const cleanText = (text || '').trim();
+    if (!cleanText) {
+      res.status(400).json({ error: 'Пустое сообщение' });
+      return;
+    }
+
+    if (!db.messages[chat.id]) db.messages[chat.id] = [];
+    const userMessage: ChatMessage = {
+      id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+      chatId: chat.id,
+      role: 'user',
+      content: cleanText,
+      createdAt: new Date().toISOString(),
+    };
+    db.messages[chat.id].push(userMessage);
+    chat.updatedAt = new Date().toISOString();
+
+    try {
+      const result = await runAgentTurn({
+        chat,
+        userText: cleanText,
+        language: language === 'en' ? 'en' : 'ru',
+      });
+      db.messages[chat.id].push(result.assistantMessage);
+      chat.updatedAt = new Date().toISOString();
+      store.saveDb();
+      res.json({
+        userMessage,
+        assistantMessage: result.assistantMessage,
+        chat,
+        mutatedState: result.mutatedState,
+      });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const errReply: ChatMessage = {
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        chatId: chat.id,
+        role: 'assistant',
+        content: `Ошибка запроса к OpenAI API: ${errMsg}`,
+        createdAt: new Date().toISOString(),
+        reasoningSteps: [
+          {
+            id: 'rs-err',
+            stepTitle: 'Вызов OpenAI API',
+            toolNameRu: 'Запрос к модели OpenAI',
+            thought: 'Возникла ошибка при обращении к OpenAI.',
+            outcome: errMsg,
+          },
+        ],
+      };
+      db.messages[chat.id].push(errReply);
+      store.addLog({
+        module: 'chat',
+        actionType: 'Ошибка ответа OpenAI',
+        decisionSummary: `Сбой диалога «${chat.title}»`,
+        reasoningSummary: errMsg,
+        toolsCalledRu: ['Запрос к модели OpenAI'],
+        status: 'error',
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        durationSec: 0.2,
+        costUsd: 0,
+      });
+      store.saveDb();
+      res.json({ userMessage, assistantMessage: errReply, chat, mutatedState: false });
+    }
+  });
+
+  app.post('/api/chats/:id/forms/:formId', async (req, res) => {
+    const { action, values } = req.body as {
+      action: 'submit' | 'cancel';
+      values?: Record<string, string | number | boolean>;
+    };
+    const db = store.getDb();
+    const chat = db.chats.find((c) => c.id === req.params.id);
+    const list = db.messages[req.params.id] || [];
+    const targetMsg = list.find((m) => m.form?.formId === req.params.formId);
+    if (!chat || !targetMsg?.form) {
+      res.status(404).json({ error: 'Форма не найдена' });
+      return;
+    }
+
+    if (action === 'cancel') {
+      targetMsg.form.cancelled = true;
+      const cancelReply: ChatMessage = {
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        chatId: chat.id,
+        role: 'assistant',
+        content: `Действие «${targetMsg.form.title}» отменено.`,
+        createdAt: new Date().toISOString(),
+      };
+      list.push(cancelReply);
+      store.saveDb();
+      res.json({ updatedMessage: targetMsg, replyMessage: cancelReply, mutatedState: false });
+      return;
+    }
+
+    const vals = values || {};
+    targetMsg.form.submitted = true;
+    targetMsg.form.submittedValues = vals;
+
+    let replyContent = 'Форма подтверждена и выполнена.';
+    let mutatedState = false;
+    const actionType = targetMsg.form.actionType;
+
+    try {
+      if (
+        actionType === 'create_document' ||
+        actionType === 'create_document_from_meeting'
+      ) {
+        const title = String(vals.title || 'Новый документ');
+        const docType = vals.docType === 'rich' ? 'rich' : 'text';
+        const content = String(vals.content || '');
+        const doc: DocumentItem = {
+          id: `doc-${crypto.randomUUID().slice(0, 8)}`,
+          title,
+          sourceType: docType,
+          mimeType: docType === 'rich' ? 'text/html' : 'text/plain',
+          content,
+          richHtml:
+            docType === 'rich'
+              ? `<p>${content.replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br/>')}</p>`
+              : undefined,
+          chunkCount: 0,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        const { chunkCount } = await indexContentIntoRag({
+          sourceType: 'document',
+          sourceId: doc.id,
+          sourceTitle: doc.title,
+          text: `${doc.title}\n${doc.content}`,
+        });
+        doc.chunkCount = chunkCount;
+        db.documents.unshift(doc);
+        mutatedState = true;
+        replyContent = `Документ «${doc.title}» создан в разделе «Документы» и проиндексирован в RAG (${chunkCount} чанков).`;
+      } else if (actionType === 'create_task') {
+        const created = await createTodoistTaskApi({
+          content: String(vals.content || vals.title || 'Новая задача'),
+          description: vals.description ? String(vals.description) : undefined,
+          project_id: vals.project_id ? String(vals.project_id) : undefined,
+          priority: vals.priority ? (Number(vals.priority) as 1 | 2 | 3 | 4) : 3,
+          due_date: vals.due_date ? String(vals.due_date) : undefined,
+        });
+        mutatedState = true;
+        replyContent = `Задача «${created.content}» создана в Todoist.`;
+      } else if (actionType === 'create_event') {
+        const created = await createGoogleCalendarEventApi({
+          summary: String(vals.summary || vals.title || 'Встреча'),
+          description: vals.description ? String(vals.description) : undefined,
+          start: String(vals.start),
+          end: String(vals.end),
+        });
+        mutatedState = true;
+        replyContent = `Встреча «${created.summary}» добавлена в Google Календарь.`;
+      } else {
+        replyContent = `Подтверждено: ${targetMsg.form.title} (${Object.entries(vals)
+          .map(([k, v]) => `${k}: ${String(v)}`)
+          .join(', ')})`;
+      }
+
+      store.addLog({
+        module: 'chat',
+        actionType: `Подтверждение формы (${targetMsg.form.title})`,
+        decisionSummary: replyContent,
+        reasoningSummary: 'Пользователь подтвердил интерактивную форму агента.',
+        toolsCalledRu: ['Выполнение интерактивной формы'],
+        status: 'success',
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        durationSec: 0.2,
+        costUsd: 0,
+      });
+    } catch (err) {
+      replyContent = `Не удалось выполнить форму: ${err instanceof Error ? err.message : String(err)}`;
+      targetMsg.form.submitted = false;
+    }
+
+    const replyMessage: ChatMessage = {
+      id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+      chatId: chat.id,
+      role: 'assistant',
+      content: replyContent,
+      createdAt: new Date().toISOString(),
+    };
+    list.push(replyMessage);
+    store.saveDb();
+    res.json({ updatedMessage: targetMsg, replyMessage, mutatedState });
+  });
+
+  app.post('/api/voice/transcribe', upload.single('audio'), async (req, res) => {
+    if (!req.file) {
+      res.status(400).json({ error: 'Аудиофайл не получен' });
+      return;
+    }
+    try {
+      const result = await transcribeAudioWithOpenAi(
+        req.file.buffer,
+        req.file.originalname || 'dictation.webm',
+        req.file.mimetype || 'audio/webm',
+      );
+      res.json({
+        text: result.text,
+        durationSec: result.durationSec,
+        costRub: convertUsdToRub(result.costUsd),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // =========================================================================
+  // Todoist API v1 & Suggested Tasks
+  // =========================================================================
+  app.get('/api/todoist/data', async (_req, res) => {
+    const token = store.getTodoistToken();
+    if (!token) {
+      res.json({ configured: false, projects: [], tasks: [] });
+      return;
+    }
+    try {
+      const data = await fetchTodoistWorkspaceData(token);
+      res.json({ configured: true, projects: data.projects, tasks: data.tasks });
+    } catch (err) {
+      res.status(400).json({
+        configured: true,
+        error: err instanceof Error ? err.message : String(err),
+        projects: [],
+        tasks: [],
+      });
+    }
+  });
+
+  app.post('/api/todoist/tasks', async (req, res) => {
+    try {
+      const task = await createTodoistTaskApi(req.body);
+      res.json({ task });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.patch('/api/todoist/tasks/:id', async (req, res) => {
+    try {
+      const task = await updateTodoistTaskApi(req.params.id, req.body);
+      res.json({ task });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/todoist/tasks/:id/toggle', async (req, res) => {
+    try {
+      const { complete } = req.body as { complete: boolean };
+      await toggleTodoistTaskApi(req.params.id, Boolean(complete));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete('/api/todoist/tasks/:id', async (req, res) => {
+    try {
+      await deleteTodoistTaskApi(req.params.id);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/suggested-tasks/:id/create', async (req, res) => {
+    const db = store.getDb();
+    const item = db.suggestedTasks.find((s) => s.id === req.params.id);
+    if (!item) {
+      res.status(404).json({ error: 'Предложенная задача не найдена' });
+      return;
+    }
+    const { title, description, projectId, priority, dueDate } = req.body as {
+      title?: string;
+      description?: string;
+      projectId?: string;
+      priority?: 1 | 2 | 3 | 4;
+      dueDate?: string;
+    };
+    try {
+      const created = await createTodoistTaskApi({
+        content: title?.trim() || item.title,
+        description: description !== undefined ? description : item.description,
+        project_id: projectId || undefined,
+        priority: priority || item.priority,
+        due_date: dueDate || item.dueDate || undefined,
+      });
+      item.status = 'created';
+      item.createdTaskId = created.id;
+      if (title?.trim()) item.title = title.trim();
+      if (description !== undefined) item.description = description;
+      if (priority) item.priority = priority;
+      if (dueDate) item.dueDate = dueDate;
+      store.saveDb();
+      res.json({ suggestedTask: item, createdTask: created });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/suggested-tasks/:id/dismiss', (req, res) => {
+    const db = store.getDb();
+    const item = db.suggestedTasks.find((s) => s.id === req.params.id);
+    if (!item) {
+      res.status(404).json({ error: 'Предложенная задача не найдена' });
+      return;
+    }
+    item.status = 'dismissed';
+    store.saveDb();
+    res.json({ suggestedTask: item });
+  });
+
+  // =========================================================================
+  // Google Calendar API v3
+  // =========================================================================
+  app.get('/api/calendar/events', async (req, res) => {
+    const creds = store.getGoogleCredentials();
+    if (!creds.accessToken && !creds.refreshToken) {
+      res.json({ configured: false, events: [] });
+      return;
+    }
+    const timeMin =
+      typeof req.query.timeMin === 'string'
+        ? req.query.timeMin
+        : new Date(Date.now() - 7 * 86_400_000).toISOString();
+    const timeMax =
+      typeof req.query.timeMax === 'string'
+        ? req.query.timeMax
+        : new Date(Date.now() + 14 * 86_400_000).toISOString();
+
+    try {
+      const events = await fetchGoogleCalendarEvents(timeMin, timeMax);
+      // Index calendar events snapshot into RAG so agent can reason over schedule
+      if (events.length > 0) {
+        const calText = events
+          .map(
+            (e) =>
+              `Встреча: ${e.summary} | Начало: ${e.start} | Конец: ${e.end}${e.description ? ` | Описание: ${e.description}` : ''}`,
+          )
+          .join('\n');
+        await indexContentIntoRag({
+          sourceType: 'calendar',
+          sourceId: 'google-calendar-week',
+          sourceTitle: 'События Google Календаря',
+          text: calText,
+        });
+      }
+      res.json({ configured: true, events });
+    } catch (err) {
+      res.status(400).json({
+        configured: true,
+        error: err instanceof Error ? err.message : String(err),
+        events: [],
+      });
+    }
+  });
+
+  app.post('/api/calendar/events', async (req, res) => {
+    try {
+      const event = await createGoogleCalendarEventApi(req.body);
+      res.json({ event });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete('/api/calendar/events/:id', async (req, res) => {
+    try {
+      await deleteGoogleCalendarEventApi(req.params.id);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // =========================================================================
+  // Documents & RAG
+  // =========================================================================
+  app.post('/api/documents', async (req, res) => {
+    const { title, sourceType, content, richHtml } = req.body as {
+      title?: string;
+      sourceType?: 'text' | 'rich';
+      content?: string;
+      richHtml?: string;
+    };
+    const db = store.getDb();
+    const now = new Date().toISOString();
+    const doc: DocumentItem = {
+      id: `doc-${crypto.randomUUID().slice(0, 8)}`,
+      title: title?.trim() || 'Новый документ',
+      sourceType: sourceType === 'rich' ? 'rich' : 'text',
+      mimeType: sourceType === 'rich' ? 'text/html' : 'text/plain',
+      content: content || '',
+      richHtml: richHtml || undefined,
+      chunkCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const { chunkCount } = await indexContentIntoRag({
+      sourceType: 'document',
+      sourceId: doc.id,
+      sourceTitle: doc.title,
+      text: `${doc.title}\n${doc.content}`,
+    });
+    doc.chunkCount = chunkCount;
+    db.documents.unshift(doc);
+    store.saveDb();
+    res.json({ document: doc, ragChunkCount: store.getChunks().length });
+  });
+
+  app.put('/api/documents/:id', async (req, res) => {
+    const db = store.getDb();
+    const doc = db.documents.find((d) => d.id === req.params.id);
+    if (!doc) {
+      res.status(404).json({ error: 'Документ не найден' });
+      return;
+    }
+    const { title, content, richHtml } = req.body as {
+      title?: string;
+      content?: string;
+      richHtml?: string;
+    };
+    if (title !== undefined) doc.title = title;
+    if (content !== undefined) doc.content = content;
+    if (richHtml !== undefined) doc.richHtml = richHtml;
+    doc.updatedAt = new Date().toISOString();
+    const { chunkCount } = await indexContentIntoRag({
+      sourceType: 'document',
+      sourceId: doc.id,
+      sourceTitle: doc.title,
+      text: `${doc.title}\n${doc.content}`,
+    });
+    doc.chunkCount = chunkCount;
+    store.saveDb();
+    res.json({ document: doc, ragChunkCount: store.getChunks().length });
+  });
+
+  app.delete('/api/documents/:id', (req, res) => {
+    const db = store.getDb();
+    db.documents = db.documents.filter((d) => d.id !== req.params.id);
+    store.removeChunksForSource('document', req.params.id);
+    store.saveDb();
+    res.json({ ok: true, ragChunkCount: store.getChunks().length });
+  });
+
+  app.post('/api/documents/upload', upload.array('files', 10), async (req, res) => {
+    const files = (req.files as Express.Multer.File[]) || [];
+    if (files.length === 0) {
+      res.status(400).json({ error: 'Файлы не выбраны' });
+      return;
+    }
+    const db = store.getDb();
+    const created: DocumentItem[] = [];
+    for (const f of files) {
+      const origName = Buffer.from(f.originalname, 'latin1').toString('utf8');
+      const text = await extractTextFromUploadedFile(f.buffer, origName, f.mimetype);
+      const now = new Date().toISOString();
+      const doc: DocumentItem = {
+        id: `doc-${crypto.randomUUID().slice(0, 8)}`,
+        title: origName,
+        sourceType: 'file',
+        mimeType: f.mimetype,
+        content: text || '(Пустой или нераспознанный текст)',
+        chunkCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const { chunkCount } = await indexContentIntoRag({
+        sourceType: 'document',
+        sourceId: doc.id,
+        sourceTitle: doc.title,
+        text: `${doc.title}\n${doc.content}`,
+      });
+      doc.chunkCount = chunkCount;
+      db.documents.unshift(doc);
+      created.push(doc);
+    }
+    store.saveDb();
+    res.json({ documents: created, ragChunkCount: store.getChunks().length });
+  });
+
+  app.post('/api/documents/google-link', async (req, res) => {
+    const { url } = req.body as { url?: string };
+    if (!url?.trim()) {
+      res.status(400).json({ error: 'Укажите ссылку на Google Документ/Таблицу/Презентацию' });
+      return;
+    }
+    try {
+      const fetched = await fetchPublicGoogleDocument(url);
+      const db = store.getDb();
+      const now = new Date().toISOString();
+      const doc: DocumentItem = {
+        id: `doc-${crypto.randomUUID().slice(0, 8)}`,
+        title: fetched.title,
+        sourceType: fetched.kind,
+        sourceUrl: fetched.canonicalUrl,
+        content: fetched.content,
+        chunkCount: 0,
+        lastSyncedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const { chunkCount } = await indexContentIntoRag({
+        sourceType: 'document',
+        sourceId: doc.id,
+        sourceTitle: doc.title,
+        text: `${doc.title}\n${doc.content}`,
+      });
+      doc.chunkCount = chunkCount;
+      db.documents.unshift(doc);
+      store.saveDb();
+      res.json({ document: doc, ragChunkCount: store.getChunks().length });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/documents/:id/sync', async (req, res) => {
+    const db = store.getDb();
+    const doc = db.documents.find((d) => d.id === req.params.id);
+    if (!doc?.sourceUrl) {
+      res.status(400).json({ error: 'У документа нет внешней Google-ссылки' });
+      return;
+    }
+    try {
+      const fetched = await fetchPublicGoogleDocument(doc.sourceUrl);
+      doc.title = fetched.title;
+      doc.content = fetched.content;
+      doc.lastSyncedAt = new Date().toISOString();
+      doc.updatedAt = new Date().toISOString();
+      const { chunkCount } = await indexContentIntoRag({
+        sourceType: 'document',
+        sourceId: doc.id,
+        sourceTitle: doc.title,
+        text: `${doc.title}\n${doc.content}`,
+      });
+      doc.chunkCount = chunkCount;
+      store.saveDb();
+      res.json({ document: doc, ragChunkCount: store.getChunks().length });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/rag/search', async (req, res) => {
+    const { query, topK, sourceFilter } = req.body as {
+      query?: string;
+      topK?: number;
+      sourceFilter?: 'document' | 'meeting' | 'calendar';
+    };
+    if (!query?.trim()) {
+      res.json({ hits: [], totalChunks: store.getChunks().length });
+      return;
+    }
+    const result = await searchRagChunks(query.trim(), topK || 6, sourceFilter);
+    res.json({ ...result, totalChunks: store.getChunks().length });
+  });
+
+  // =========================================================================
+  // Meetings Upload & Analysis
+  // =========================================================================
+  app.post('/api/meetings/upload', upload.array('files', 10), async (req, res) => {
+    const files = (req.files as Express.Multer.File[]) || [];
+    if (files.length === 0) {
+      res.status(400).json({ error: 'Не переданы файлы совещаний' });
+      return;
+    }
+    const createdMeetings = [];
+    const errors: string[] = [];
+
+    for (const f of files) {
+      const origName = Buffer.from(f.originalname, 'latin1').toString('utf8');
+      const lower = origName.toLowerCase();
+      const isVideo =
+        f.mimetype.startsWith('video/') ||
+        ['.mp4', '.mov', '.mkv', '.avi', '.webm'].some((ext) => lower.endsWith(ext));
+      const isAudio =
+        f.mimetype.startsWith('audio/') ||
+        ['.mp3', '.wav', '.m4a', '.ogg', '.flac', '.aac'].some((ext) => lower.endsWith(ext));
+
+      try {
+        let transcript = '';
+        let durationLabel = 'Транскрипт';
+        let mediaType: 'audio' | 'video' | 'transcript' = 'transcript';
+
+        if (isAudio || isVideo) {
+          mediaType = isVideo ? 'video' : 'audio';
+          const tr = await transcribeAudioWithOpenAi(f.buffer, origName, f.mimetype);
+          transcript = tr.text;
+          const mins = Math.max(1, Math.round(tr.audioDurationSec / 60));
+          durationLabel = `${mins} мин`;
+        } else {
+          transcript = await extractTextFromUploadedFile(f.buffer, origName, f.mimetype);
+        }
+
+        if (!transcript.trim()) {
+          throw new Error(`Файл «${origName}» не содержит текста для анализа.`);
+        }
+
+        const baseTitle = origName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+        const meeting = await analyzeUploadedMeeting({
+          title: baseTitle || 'Новое совещание',
+          fileName: origName,
+          mediaType,
+          transcript,
+          durationLabel,
+        });
+        createdMeetings.push(meeting);
+      } catch (err) {
+        errors.push(`${origName}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    const db = store.getDb();
+    res.status(createdMeetings.length > 0 ? 200 : 400).json({
+      meetings: createdMeetings,
+      errors,
+      suggestedTasks: db.suggestedTasks,
+      meetingsChatMessages: db.messages['tool-meetings'] || [],
+      ragChunkCount: store.getChunks().length,
+    });
+  });
+
+  app.delete('/api/meetings/:id', (req, res) => {
+    const db = store.getDb();
+    db.meetings = db.meetings.filter((m) => m.id !== req.params.id);
+    db.suggestedTasks = db.suggestedTasks.filter((s) => s.meetingId !== req.params.id);
+    store.removeChunksForSource('meeting', req.params.id);
+    store.saveDb();
+    res.json({ ok: true, ragChunkCount: store.getChunks().length });
+  });
+
+  // =========================================================================
+  // Admin Decision & Cost Logs
+  // =========================================================================
+  app.get('/api/logs', (_req, res) => {
+    const db = store.getDb();
+    res.json({ logs: db.logs });
+  });
+
+  app.delete('/api/logs', (_req, res) => {
+    const db = store.getDb();
+    db.logs = [];
+    store.addLog({
+      module: 'system',
+      actionType: 'Очистка журнала логов',
+      decisionSummary: 'История журнала решений и расходов очищена администратором',
+      reasoningSummary: 'Очистка выполнена вручную через панель Администратора.',
+      toolsCalledRu: ['Управление журналом'],
+      status: 'info',
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec: 0.1,
+      costUsd: 0,
+    });
+    res.json({ logs: db.logs });
+  });
+
+  // =========================================================================
+  // Vite Middleware (Dev) or Static Assets (Prod)
+  // =========================================================================
+  const distDir = path.resolve(process.cwd(), 'dist');
+  if (process.env.NODE_ENV === 'production' && fs.existsSync(distDir)) {
+    app.use(express.static(distDir));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/') || req.path.startsWith('/auth/')) {
+        next();
+        return;
+      }
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  const PORT = 3000;
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`FocusDesk server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

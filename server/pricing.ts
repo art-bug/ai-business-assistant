@@ -1,0 +1,48 @@
+export const USD_TO_RUB = 80;
+
+interface ModelRate {
+  inputPer1M: number;
+  outputPer1M: number;
+}
+
+const MODEL_RATES: Record<string, ModelRate> = {
+  'gpt-4o': { inputPer1M: 2.5, outputPer1M: 10.0 },
+  'gpt-4o-mini': { inputPer1M: 0.15, outputPer1M: 0.6 },
+  'gpt-4.1': { inputPer1M: 2.0, outputPer1M: 8.0 },
+  'gpt-4.1-mini': { inputPer1M: 0.4, outputPer1M: 1.6 },
+  'gpt-5': { inputPer1M: 1.25, outputPer1M: 10.0 },
+  'gpt-6-luna': { inputPer1M: 2.5, outputPer1M: 10.0 },
+  'o3-mini': { inputPer1M: 1.1, outputPer1M: 4.4 },
+  'text-embedding-3-small': { inputPer1M: 0.02, outputPer1M: 0.0 },
+  'text-embedding-3-large': { inputPer1M: 0.13, outputPer1M: 0.0 },
+};
+
+export function calculateCostUsd(
+  model: string,
+  promptTokens: number,
+  completionTokens: number,
+): number {
+  const normalized = model.toLowerCase();
+  const rate =
+    MODEL_RATES[normalized] ||
+    Object.entries(MODEL_RATES).find(([k]) => normalized.includes(k))?.[1] ||
+    { inputPer1M: 2.5, outputPer1M: 10.0 };
+  const cost =
+    (promptTokens / 1_000_000) * rate.inputPer1M +
+    (completionTokens / 1_000_000) * rate.outputPer1M;
+  return Number(cost.toFixed(6));
+}
+
+export function calculateWhisperCostUsd(durationSec: number): number {
+  // Whisper-1 pricing: $0.006 per minute
+  const minutes = Math.max(durationSec, 1) / 60;
+  return Number((minutes * 0.006).toFixed(6));
+}
+
+export function convertUsdToRub(costUsd: number): number {
+  return Math.round(costUsd * USD_TO_RUB * 100) / 100;
+}
+
+export function roundDurationSec(ms: number): number {
+  return Math.round((ms / 1000) * 10) / 10;
+}

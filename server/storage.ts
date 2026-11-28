@@ -1,0 +1,932 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  ChatMessage,
+  ChatSession,
+  DecisionCostLogEntry,
+  DocumentItem,
+  MeetingItem,
+  RagChunk,
+  SettingsStatus,
+  SuggestedTask,
+} from '../src/types.ts';
+import { convertUsdToRub } from './pricing.ts';
+
+export interface StoredSecrets {
+  openaiApiKeyEnc?: string;
+  todoistApiTokenEnc?: string;
+  googleClientSecretEnc?: string;
+  googleAccessTokenEnc?: string;
+  googleRefreshTokenEnc?: string;
+  googleTokenExpiry?: number;
+}
+
+export interface StoredSettings {
+  openaiModel: string;
+  openaiCheckModel: string;
+  openaiVerified: boolean;
+  openaiVerifyMessage: string;
+  todoistVerified: boolean;
+  todoistVerifyMessage: string;
+  googleClientId: string;
+  googleRedirectUri: string;
+  googleVerified: boolean;
+  googleVerifyMessage: string;
+  secrets: StoredSecrets;
+}
+
+export interface WorkspaceDatabase {
+  settings: StoredSettings;
+  chats: ChatSession[];
+  messages: Record<string, ChatMessage[]>;
+  suggestedTasks: SuggestedTask[];
+  documents: DocumentItem[];
+  meetings: MeetingItem[];
+  logs: DecisionCostLogEntry[];
+}
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DB_PATH = path.join(DATA_DIR, 'workspace-db.json');
+const VECTORS_PATH = path.join(DATA_DIR, 'rag-vectors.json');
+const KEY_PATH = path.join(DATA_DIR, '.enc.key');
+
+function ensureDataDir(): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
+function getEncryptionKey(): Buffer {
+  ensureDataDir();
+  const envKey = process.env.CREDENTIALS_ENCRYPTION_KEY?.trim();
+  if (envKey) {
+    return crypto.createHash('sha256').update(envKey).digest();
+  }
+  if (fs.existsSync(KEY_PATH)) {
+    const raw = fs.readFileSync(KEY_PATH, 'utf8').trim();
+    if (raw.length >= 32) {
+      return Buffer.from(raw, 'hex');
+    }
+  }
+  const generated = crypto.randomBytes(32);
+  fs.writeFileSync(KEY_PATH, generated.toString('hex'), { mode: 0o600 });
+  return generated;
+}
+
+export function encryptSecret(plain: string): string {
+  if (!plain) return '';
+  const key = getEncryptionKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function decryptSecret(payload?: string): string {
+  if (!payload) return '';
+  try {
+    const [ivHex, tagHex, dataHex] = payload.split(':');
+    if (!ivHex || !tagHex || !dataHex) return '';
+    const key = getEncryptionKey();
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      key,
+      Buffer.from(ivHex, 'hex'),
+    );
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(dataHex, 'hex')),
+      decipher.final(),
+    ]);
+    return decrypted.toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+export function maskSecret(plain: string): string {
+  if (!plain) return '';
+  if (plain.length <= 8) return '••••••••';
+  return `${plain.slice(0, 4)}••••••••${plain.slice(-4)}`;
+}
+
+export function computeLocalHashEmbedding(text: string, dims = 128): number[] {
+  const vec = new Array<number>(dims).fill(0);
+  const normalized = text
+    .toLowerCase()
+    .replace(/[^a-zа-яё0-9\s]/gi, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 1);
+  for (const token of normalized) {
+    let hash = 2166136261;
+    for (let i = 0; i < token.length; i++) {
+      hash ^= token.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    const idx = Math.abs(hash) % dims;
+    vec[idx] += 1;
+    // character bigram projection for Russian morphology resilience
+    for (let i = 0; i < token.length - 1; i++) {
+      const bg = token.slice(i, i + 2);
+      let bh = 5381;
+      for (let j = 0; j < bg.length; j++) {
+        bh = ((bh << 5) + bh) ^ bg.charCodeAt(j);
+      }
+      vec[Math.abs(bh) % dims] += 0.5;
+    }
+  }
+  const norm = Math.sqrt(vec.reduce((sum, v) => sum + v * v, 0));
+  if (norm === 0) return vec;
+  return vec.map((v) => v / norm);
+}
+
+export function splitTextIntoChunks(
+  text: string,
+  chunkSize = 700,
+  overlap = 120,
+): string[] {
+  const cleaned = text.replace(/\r\n/g, '\n').trim();
+  if (!cleaned) return [];
+  if (cleaned.length <= chunkSize) return [cleaned];
+
+  const chunks: string[] = [];
+  let start = 0;
+  while (start < cleaned.length) {
+    let end = Math.min(start + chunkSize, cleaned.length);
+    if (end < cleaned.length) {
+      const lastBreak = Math.max(
+        cleaned.lastIndexOf('\n\n', end),
+        cleaned.lastIndexOf('. ', end),
+        cleaned.lastIndexOf('\n', end),
+      );
+      if (lastBreak > start + chunkSize * 0.45) {
+        end = lastBreak + 1;
+      }
+    }
+    const slice = cleaned.slice(start, end).trim();
+    if (slice) chunks.push(slice);
+    if (end >= cleaned.length) break;
+    start = Math.max(end - overlap, start + 1);
+  }
+  return chunks;
+}
+
+function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
+  const now = Date.now();
+  const iso = (offsetMinutes: number) =>
+    new Date(now - offsetMinutes * 60_000).toISOString();
+
+  const effectiveRedirect = process.env.APP_URL
+    ? `${process.env.APP_URL.replace(/\/$/, '')}/auth/google/callback`
+    : 'http://localhost:3000/auth/google/callback';
+
+  const envOpenai = process.env.OPENAI_API_KEY?.trim() || '';
+  const envTodoist = process.env.TODOIST_API_TOKEN?.trim() || '';
+  const envGoogleId = process.env.GOOGLE_CLIENT_ID?.trim() || '';
+  const envGoogleSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || '';
+
+  const docs: DocumentItem[] = [
+    {
+      id: 'doc-q4-budget',
+      title: 'Бюджет маркетинга и R&D на Q4 2026.txt',
+      sourceType: 'file',
+      mimeType: 'text/plain',
+      content: [
+        'Финансовый ориентир на Q4 2026 по направлению AI-платформы и маркетинга:',
+        '1. Общий лимит расходов на Q4: 4 800 000 руб. (включая резерв 10% на пилоты с корпоративными клиентами).',
+        '2. Распределение по статьям:',
+        '- Performance-маркетинг и лидогенерация: 1 650 000 руб.',
+        '- Отраслевые конференции и демо-стенды: 750 000 руб.',
+        '- Облачная инфраструктура, GPU и токены LLM: 1 100 000 руб.',
+        '- Подрядчики по дизайну и аналитике: 820 000 руб.',
+        '- Резервный фонд: 480 000 руб.',
+        '3. KPI квартала: снижение CAC на 18%, вывод AI-ассистента на 12 активных пилотов до 15 декабря 2026 года.',
+        '4. Ответственные: финансовый блок согласовывает заявки свыше 150 000 руб. за 3 рабочих дня до оплаты.',
+      ].join('\n'),
+      chunkCount: 1,
+      createdAt: iso(1440),
+      updatedAt: iso(1440),
+    },
+    {
+      id: 'doc-contractors-policy',
+      title: 'Регламент работы с подрядчиками 2026',
+      sourceType: 'rich',
+      mimeType: 'text/html',
+      content: [
+        'Регламент привлечения внешних подрядчиков и согласования смет:',
+        'Все договоры с внешними исполнителями заключаются при наличии утвержденного ТЗ, сроков сдачи этапов и NDA.',
+        'Авансовый платеж не превышает 30% от стоимости этапа, закрытие работ оформляется актом приемки в течение 5 рабочих дней.',
+        'Привлечение подрядчиков на сумму более 200 000 руб. требует предварительного сравнения минимум двух коммерческих предложений.',
+        'Запрещена передача персональных данных клиентов и закрытых ключей API внешним подрядчикам без изолированной тестовой среды.',
+      ].join('\n'),
+      richHtml:
+        '<h2>Регламент привлечения внешних подрядчиков</h2><p>Все договоры с внешними исполнителями заключаются при наличии утвержденного ТЗ, сроков сдачи этапов и NDA.</p><ul><li><strong>Аванс:</strong> не более 30% от стоимости этапа.</li><li><strong>Тендер:</strong> от 200 000 руб. требуется минимум 2 коммерческих предложения.</li><li><strong>Безопасность:</strong> запрещена передача ключей API и ПДн без тестового контура.</li></ul>',
+      chunkCount: 1,
+      createdAt: iso(2880),
+      updatedAt: iso(2100),
+    },
+    {
+      id: 'doc-release-checklist',
+      title: 'Чек-лист продуктового релиза v2.4.md',
+      sourceType: 'text',
+      mimeType: 'text/markdown',
+      content: [
+        'Обязательные проверки перед выкаткой минорного или мажорного релиза:',
+        '1. Прогон интеграционных тестов и проверка обратной совместимости API.',
+        '2. Валидация затрат на LLM: средний чек одного диалогового запроса не должен превышать 2,50 руб.',
+        '3. Подготовка release notes для команды поддержки за 24 часа до деплоя.',
+        '4. Мониторинг ошибок и Decision Log в течение первых 2 часов после релиза.',
+      ].join('\n'),
+      chunkCount: 1,
+      createdAt: iso(4200),
+      updatedAt: iso(4200),
+    },
+  ];
+
+  const meeting1Id = 'mtg-product-sync';
+  const meeting2Id = 'mtg-budget-review';
+
+  const suggestedTasks: SuggestedTask[] = [
+    {
+      id: 'sug-1',
+      meetingId: meeting1Id,
+      meetingTitle: 'Еженедельный синк по AI-ассистенту и пилотам',
+      title: 'Подготовить презентацию архитектуры RAG и безопасности для банка-партнера',
+      description:
+        'Включить схему хранения ключей на сервере, изоляцию контуров и расчет стоимости одного обращения в рублях.',
+      suggestedProject: 'Пилоты B2B',
+      priority: 4,
+      dueDate: new Date(now + 2 * 86_400_000).toISOString().slice(0, 10),
+      status: 'pending',
+    },
+    {
+      id: 'sug-2',
+      meetingId: meeting1Id,
+      meetingTitle: 'Еженедельный синк по AI-ассистенту и пилотам',
+      title: 'Настроить автоматическую выгрузку отчетов из Google Таблиц по лидам',
+      description:
+        'Добавить публичную ссылку на таблицу воронки в раздел Документы и проверять обновления перед утренним синком.',
+      suggestedProject: 'Продукт',
+      priority: 3,
+      dueDate: new Date(now + 3 * 86_400_000).toISOString().slice(0, 10),
+      status: 'pending',
+    },
+    {
+      id: 'sug-3',
+      meetingId: meeting2Id,
+      meetingTitle: 'Разбор бюджета Q4 и согласование подрядчиков',
+      title: 'Собрать два коммерческих предложения от дизайн-студий до среды',
+      description:
+        'По регламенту при бюджете свыше 200 000 руб. нужно сравнить минимум двух подрядчиков и приложить смету.',
+      suggestedProject: 'Операционка',
+      priority: 3,
+      dueDate: new Date(now + 4 * 86_400_000).toISOString().slice(0, 10),
+      status: 'pending',
+    },
+    {
+      id: 'sug-4',
+      meetingId: meeting2Id,
+      meetingTitle: 'Разбор бюджета Q4 и согласование подрядчиков',
+      title: 'Согласовать резерв 150 000 руб. на дополнительную квоту OpenAI для пилотов',
+      description:
+        'Передать финансовому контролеру обоснование расхода токенов из Decision Log за прошлый месяц.',
+      suggestedProject: 'Финансы',
+      priority: 2,
+      dueDate: new Date(now + 5 * 86_400_000).toISOString().slice(0, 10),
+      status: 'pending',
+    },
+  ];
+
+  const meetings: MeetingItem[] = [
+    {
+      id: meeting1Id,
+      title: 'Еженедельный синк по AI-ассистенту и пилотам',
+      startedAt: iso(360),
+      durationLabel: '34 мин',
+      mediaType: 'audio',
+      fileName: 'weekly_product_sync_q4.mp3',
+      summary:
+        'Обсудили готовность корпоративного пилота, требования службы безопасности по серверному хранению ключей и подключение живой аналитики из Google Таблиц. Договорились подготовить архитектуру RAG к четвергу.',
+      transcript: [
+        '[00:00] Артем: Коллеги, доброе утро. Начнем с пилота для финансового департамента. Им важно видеть, где лежат токены и как считается стоимость каждого запроса.',
+        '[04:15] Марина: Мы уже вынесли все ключи на сервер, в браузере ничего не хранится. Плюс Decision Log сразу показывает время ответа и сумму в рублях по курсу 80.',
+        '[11:40] Артем: Отлично. Тогда к четвергу нужна компактная презентация архитектуры RAG и безопасности для банка-партнера.',
+        '[18:20] Дмитрий: По маркетинговой воронке — таблицу лидов ведем в Google Таблицах. Было бы удобно подгрузить ее как документ и при необходимости перечитывать в реальном времени.',
+        '[26:05] Артем: Договорились, добавим ссылку в Документы и настроим проверку перед утренним синком. На этом фиксируем договоренности.',
+      ].join('\n'),
+      keyDecisions: [
+        'Показать заказчику единый Decision + Cost Log с прозрачным расчетом в рублях.',
+        'Подключить публичную Google Таблицу с воронкой лидов в базу документов.',
+        'Подготовить материалы по архитектуре RAG до четверга.',
+      ],
+      suggestedTaskIds: ['sug-1', 'sug-2'],
+      proposedDocSpecs: [
+        {
+          id: 'pdoc-1',
+          title: 'Архитектурная записка RAG для пилота.md',
+          docType: 'rich',
+          rationale:
+            'На совещании договорились подготовить описание архитектуры RAG и безопасности для партнера.',
+          content:
+            '<h2>Архитектура RAG и контур безопасности</h2><p>Ключи API хранятся исключительно на сервере в зашифрованном виде. Все документы и транскрипты встреч дробятся на чанки с перекрытием и индексируются в векторном хранилище.</p><ul><li>Прозрачный аудит каждого вызова в Decision Log</li><li>Контроль стоимости запросов в USD и RUB</li></ul>',
+        },
+      ],
+      chunkCount: 1,
+      createdAt: iso(360),
+    },
+    {
+      id: meeting2Id,
+      title: 'Разбор бюджета Q4 и согласование подрядчиков',
+      startedAt: iso(1800),
+      durationLabel: '28 мин',
+      mediaType: 'transcript',
+      fileName: 'q4_budget_contractors_review.txt',
+      summary:
+        'Проверили лимиты бюджета Q4 (4,8 млн руб.), напомнили о правиле двух коммерческих предложений для смет свыше 200 тыс. руб. и решили выделить резерв 150 тыс. руб. на токены под новые пилоты.',
+      transcript: [
+        '[00:00] Елена: Давайте сверимся по бюджету Q4. Общий потолок у нас 4 800 000 рублей, из них 820 000 на внешних подрядчиков.',
+        '[07:30] Артем: По дизайну интерфейса отчетов есть оценка на 260 000 рублей. Помним про регламент — нужно второе коммерческое предложение до среды.',
+        '[15:10] Елена: И по токенам LLM: с учетом загрузки аудио-совещаний и RAG лучше заложить резерв 150 000 рублей в квоту OpenAI.',
+        '[22:45] Артем: Согласен. Возьмем выгрузку из логов расходов за последний месяц и передадим финансовому контролеру.',
+      ].join('\n'),
+      keyDecisions: [
+        'Собрать два коммерческих предложения по дизайну в соответствии с регламентом.',
+        'Подготовить обоснование резерва 150 000 руб. на квоту OpenAI.',
+      ],
+      suggestedTaskIds: ['sug-3', 'sug-4'],
+      proposedDocSpecs: [
+        {
+          id: 'pdoc-2',
+          title: 'Обоснование квоты LLM на Q4.txt',
+          docType: 'text',
+          rationale:
+            'По итогам разбора бюджета требуется передать финансовому контролеру расчет дополнительного резерва 150 000 руб.',
+          content:
+            'Обоснование дополнительного резерва 150 000 руб. на API LLM в Q4:\n- Расшифровка аудио/видео совещаний\n- Векторная индексация документов\n- Пилотные диалоги с внешними заказчиками.',
+        },
+      ],
+      chunkCount: 1,
+      createdAt: iso(1800),
+    },
+  ];
+
+  const generalChat1 = 'chat-q4-plan';
+  const generalChat2 = 'chat-board-prep';
+
+  const chats: ChatSession[] = [
+    {
+      id: generalChat1,
+      title: 'Бюджет Q4 и статус пилотов',
+      kind: 'general',
+      autoTitled: true,
+      createdAt: iso(180),
+      updatedAt: iso(120),
+    },
+    {
+      id: generalChat2,
+      title: 'Подготовка материалов к созвону',
+      kind: 'general',
+      autoTitled: true,
+      createdAt: iso(900),
+      updatedAt: iso(850),
+    },
+    {
+      id: 'tool-tasks',
+      title: 'Задачи',
+      kind: 'tool',
+      toolId: 'tasks',
+      autoTitled: true,
+      createdAt: iso(3000),
+      updatedAt: iso(300),
+    },
+    {
+      id: 'tool-calendar',
+      title: 'Календарь',
+      kind: 'tool',
+      toolId: 'calendar',
+      autoTitled: true,
+      createdAt: iso(3000),
+      updatedAt: iso(300),
+    },
+    {
+      id: 'tool-documents',
+      title: 'Документы',
+      kind: 'tool',
+      toolId: 'documents',
+      autoTitled: true,
+      createdAt: iso(3000),
+      updatedAt: iso(300),
+    },
+    {
+      id: 'tool-meetings',
+      title: 'Совещания',
+      kind: 'tool',
+      toolId: 'meetings',
+      autoTitled: true,
+      createdAt: iso(3000),
+      updatedAt: iso(300),
+    },
+  ];
+
+  const messages: Record<string, ChatMessage[]> = {
+    [generalChat1]: [
+      {
+        id: 'msg-seed-1',
+        chatId: generalChat1,
+        role: 'user',
+        content: 'Собери сводку по нашему бюджету Q4 из документов и покажи ключевые лимиты в таблице.',
+        createdAt: iso(125),
+      },
+      {
+        id: 'msg-seed-2',
+        chatId: generalChat1,
+        role: 'assistant',
+        content:
+          'Нашел актуальный бюджет Q4 2026 в базе знаний и свел статьи расходов. Общий лимит составляет 4 800 000 ₽, включая резервный фонд 10%. Подробная таблица выведена в рабочей области справа.',
+        createdAt: iso(124),
+        reasoningSteps: [
+          {
+            id: 'rs-1',
+            stepTitle: 'Поиск релевантных фрагментов в документах',
+            toolNameRu: 'Поиск по базе знаний (RAG)',
+            thought:
+              'Пользователь запрашивает структуру бюджета Q4. Ищу по векторной базе документы с финансовыми лимитами.',
+            outcome: 'Найдены чанки из «Бюджет маркетинга и R&D на Q4 2026.txt».',
+            durationMs: 420,
+          },
+          {
+            id: 'rs-2',
+            stepTitle: 'Формирование таблицы для рабочей области',
+            toolNameRu: 'Публикация материалов в рабочей области',
+            thought:
+              'Упаковываю статьи расходов, суммы и доли в структурированную таблицу справа для удобного обзора.',
+            outcome: 'Таблица из 5 статей опубликована в рабочей области.',
+            durationMs: 180,
+          },
+        ],
+        artifacts: [
+          {
+            id: 'art-q4-table',
+            type: 'table',
+            title: 'Структура бюджета Q4 2026',
+            subtitle: 'Источник: Бюджет маркетинга и R&D на Q4 2026.txt',
+            columns: ['Статья расходов', 'Лимит, ₽', 'Доля', 'Примечание'],
+            rows: [
+              ['Performance-маркетинг и лиды', '1 650 000', '34.4%', 'Цель: снижение CAC на 18%'],
+              ['Облако, GPU и токены LLM', '1 100 000', '22.9%', 'Возможен доп. резерв +150 тыс.'],
+              ['Подрядчики (дизайн/аналитика)', '820 000', '17.1%', 'Тендер от 200 тыс. ₽'],
+              ['Конференции и демо-стенды', '750 000', '15.6%', 'Пилотная программа'],
+              ['Резервный фонд', '480 000', '10.0%', 'Согласование за 3 дня'],
+            ],
+            createdAt: iso(124),
+          },
+          {
+            id: 'art-q4-summary',
+            type: 'list',
+            title: 'Ключевые контрольные точки',
+            items: [
+              {
+                label: '12 активных корпоративных пилотов',
+                detail: 'Целевой срок запуска — до 15 декабря 2026 года',
+              },
+              {
+                label: 'Порог согласования заявок',
+                detail: 'Заявки свыше 150 000 ₽ согласуются с финансовым блоком за 3 рабочих дня',
+              },
+            ],
+            createdAt: iso(124),
+          },
+        ],
+        metrics: {
+          promptTokens: 1140,
+          completionTokens: 320,
+          totalTokens: 1460,
+          durationSec: 1.9,
+          costUsd: 0.00605,
+          costRub: convertUsdToRub(0.00605),
+          model: 'gpt-4o',
+        },
+      },
+    ],
+    [generalChat2]: [
+      {
+        id: 'msg-seed-3',
+        chatId: generalChat2,
+        role: 'user',
+        content: 'Какие основные правила привлечения подрядчиков действуют в 2026 году?',
+        createdAt: iso(860),
+      },
+      {
+        id: 'msg-seed-4',
+        chatId: generalChat2,
+        role: 'assistant',
+        content:
+          'По регламенту 2026 года максимальный аванс составляет 30%, при сделке свыше 200 000 ₽ требуется минимум два коммерческих предложения, а передача рабочих ключей API и ПДн подрядчикам строго запрещена.',
+        createdAt: iso(859),
+        reasoningSteps: [
+          {
+            id: 'rs-3',
+            stepTitle: 'Обращение к базе регламентов',
+            toolNameRu: 'Поиск по базе знаний (RAG)',
+            thought: 'Извлекаю нормы по авансам, тендерам и информационной безопасности подрядчиков.',
+            outcome: 'Найден «Регламент работы с подрядчиками 2026».',
+            durationMs: 310,
+          },
+        ],
+        artifacts: [
+          {
+            id: 'art-rules-text',
+            type: 'summary',
+            title: 'Выжимка из регламента подрядчиков 2026',
+            content:
+              '1. Обязательные документы: ТЗ, календарный план этапов и NDA.\n2. Финансы: аванс ≤ 30%, акт приемки за 5 рабочих дней.\n3. Порог тендера: от 200 000 ₽ — минимум 2 КП.\n4. Безопасность: работа только в изолированной тестовой среде.',
+            createdAt: iso(859),
+          },
+        ],
+        metrics: {
+          promptTokens: 890,
+          completionTokens: 185,
+          totalTokens: 1075,
+          durationSec: 1.4,
+          costUsd: 0.00408,
+          costRub: convertUsdToRub(0.00408),
+          model: 'gpt-4o',
+        },
+      },
+    ],
+    'tool-tasks': [
+      {
+        id: 'msg-tool-tasks-1',
+        chatId: 'tool-tasks',
+        role: 'assistant',
+        content:
+          'Это изолированный чат раздела «Задачи». После подключения токена Todoist в Настройках я смогу синхронизировать проекты, создавать и закрывать задачи. Сейчас во второй вкладке «Предложенные со встреч» уже ждут 4 задачи из загруженных совещаний — можете попросить создать или отклонить любую из них текстом или голосом.',
+        createdAt: iso(300),
+      },
+    ],
+    'tool-calendar': [
+      {
+        id: 'msg-tool-cal-1',
+        chatId: 'tool-calendar',
+        role: 'assistant',
+        content:
+          'Это чат раздела «Календарь». Подключите Google Calendar (Client ID, Secret и Redirect URI) в Настройках, чтобы я видел ваше реальное расписание на неделю и помогал планировать встречи.',
+        createdAt: iso(300),
+      },
+    ],
+    'tool-documents': [
+      {
+        id: 'msg-tool-docs-1',
+        chatId: 'tool-documents',
+        role: 'assistant',
+        content:
+          'Это чат раздела «Документы». В базе уже проиндексированы 3 стартовых документа. Вы можете загружать PDF, DOCX, TXT, публичные ссылки на Google Документы/Таблицы/Презентации или попросить меня создать новый документ прямо здесь.',
+        createdAt: iso(300),
+      },
+    ],
+    'tool-meetings': [
+      {
+        id: 'msg-tool-mtg-1',
+        chatId: 'tool-meetings',
+        role: 'assistant',
+        content:
+          'По итогам загруженного совещания «Еженедельный синк по AI-ассистенту и пилотам» я сформировал предложения задач в разделе Задачи и подготовил проект документа для партнера. Создать его в базе документов?',
+        createdAt: iso(355),
+        form: {
+          formId: 'form-seed-doc-1',
+          title: 'Создать итоговый документ по совещанию',
+          description:
+            'Документ будет сохранён в разделе «Документы» и автоматически проиндексирован в RAG.',
+          actionType: 'create_document_from_meeting',
+          submitLabel: 'Создать документ',
+          cancelLabel: 'Пропустить',
+          fields: [
+            {
+              name: 'title',
+              label: 'Название документа',
+              type: 'text',
+              required: true,
+              defaultValue: 'Архитектурная записка RAG для пилота.md',
+            },
+            {
+              name: 'docType',
+              label: 'Формат',
+              type: 'select',
+              defaultValue: 'rich',
+              options: [
+                { value: 'rich', label: 'Rich Text (форматированный)' },
+                { value: 'text', label: 'Plain Text' },
+              ],
+            },
+            {
+              name: 'content',
+              label: 'Содержимое',
+              type: 'textarea',
+              defaultValue:
+                'Архитектура RAG и контур безопасности:\n- Серверное шифрованное хранение ключей\n- Чанкинг документов и встреч с перекрытием\n- Прозрачный Decision + Cost Log в рублях.',
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  const logs: DecisionCostLogEntry[] = [
+    {
+      id: 'log-seed-1',
+      timestamp: iso(360),
+      module: 'meetings',
+      actionType: 'Анализ и транскрибация совещания',
+      decisionSummary:
+        'Обработано совещание «Еженедельный синк по AI-ассистенту и пилотам», предложено 2 задачи и 1 документ',
+      reasoningSummary:
+        'Выделены ключевые договоренности, проверено отсутствие дублей в задачах, сформированы предложения в Задачи и в чат Совещаний.',
+      toolsCalledRu: ['Расшифровка аудио', 'Индексация в RAG', 'Генерация предложений задач'],
+      status: 'success',
+      model: 'gpt-4o',
+      promptTokens: 2450,
+      completionTokens: 680,
+      totalTokens: 3130,
+      durationSec: 3.4,
+      costUsd: 0.012925,
+      costRub: convertUsdToRub(0.012925),
+      details: 'Файл: weekly_product_sync_q4.mp3',
+    },
+    {
+      id: 'log-seed-2',
+      timestamp: iso(1800),
+      module: 'rag',
+      actionType: 'Векторная индексация базы знаний',
+      decisionSummary: 'Проиндексировано 3 документа и 2 совещания в векторное хранилище',
+      reasoningSummary:
+        'Тексты разбиты на смысловые чанки по 700 символов с перекрытием 120 символов и сохранены в индекс.',
+      toolsCalledRu: ['Чанкинг и векторизация'],
+      status: 'success',
+      model: 'text-embedding-3-small',
+      promptTokens: 1820,
+      completionTokens: 0,
+      totalTokens: 1820,
+      durationSec: 0.8,
+      costUsd: 0.000036,
+      costRub: convertUsdToRub(0.000036),
+    },
+    {
+      id: 'log-seed-3',
+      timestamp: iso(124),
+      module: 'chat',
+      actionType: 'Ответ ассистента с таблицей',
+      decisionSummary: 'Сформирована сводка бюджета Q4 2026 и опубликована таблица в рабочей области',
+      reasoningSummary:
+        'Найден документ бюджета через RAG, статьи расходов нормализованы в таблицу с долями и контрольными точками.',
+      toolsCalledRu: ['Поиск по базе знаний (RAG)', 'Публикация материалов в рабочей области'],
+      status: 'success',
+      model: 'gpt-4o',
+      promptTokens: 1140,
+      completionTokens: 320,
+      totalTokens: 1460,
+      durationSec: 1.9,
+      costUsd: 0.00605,
+      costRub: convertUsdToRub(0.00605),
+    },
+    {
+      id: 'log-seed-4',
+      timestamp: iso(859),
+      module: 'chat',
+      actionType: 'Ответ ассистента по регламенту',
+      decisionSummary: 'Предоставлены условия авансирования и тендера для подрядчиков',
+      reasoningSummary:
+        'Поиск в векторном индексе по запросу правил 2026 года, извлечены ограничения по сумме 200 тыс. ₽ и NDA.',
+      toolsCalledRu: ['Поиск по базе знаний (RAG)'],
+      status: 'success',
+      model: 'gpt-4o',
+      promptTokens: 890,
+      completionTokens: 185,
+      totalTokens: 1075,
+      durationSec: 1.4,
+      costUsd: 0.00408,
+      costRub: convertUsdToRub(0.00408),
+    },
+  ];
+
+  // Build initial RAG chunks for seeded docs & meetings
+  const chunks: RagChunk[] = [];
+  for (const doc of docs) {
+    const parts = splitTextIntoChunks(doc.content);
+    doc.chunkCount = parts.length;
+    parts.forEach((part, idx) => {
+      chunks.push({
+        id: `chunk-${doc.id}-${idx}`,
+        sourceType: 'document',
+        sourceId: doc.id,
+        sourceTitle: doc.title,
+        chunkIndex: idx,
+        text: part,
+        embedding: computeLocalHashEmbedding(part),
+        embeddingSource: 'local',
+        createdAt: doc.createdAt,
+      });
+    });
+  }
+  for (const mtg of meetings) {
+    const combined = `${mtg.title}\n${mtg.summary}\n${mtg.transcript}`;
+    const parts = splitTextIntoChunks(combined);
+    mtg.chunkCount = parts.length;
+    parts.forEach((part, idx) => {
+      chunks.push({
+        id: `chunk-${mtg.id}-${idx}`,
+        sourceType: 'meeting',
+        sourceId: mtg.id,
+        sourceTitle: mtg.title,
+        chunkIndex: idx,
+        text: part,
+        embedding: computeLocalHashEmbedding(part),
+        embeddingSource: 'local',
+        createdAt: mtg.createdAt,
+      });
+    });
+  }
+
+  const db: WorkspaceDatabase = {
+    settings: {
+      openaiModel: 'gpt-4o',
+      openaiCheckModel: 'gpt-6-luna',
+      openaiVerified: Boolean(envOpenai),
+      openaiVerifyMessage: envOpenai ? 'Задан из переменной окружения' : '',
+      todoistVerified: false,
+      todoistVerifyMessage: '',
+      googleClientId: envGoogleId,
+      googleRedirectUri: effectiveRedirect,
+      googleVerified: false,
+      googleVerifyMessage: '',
+      secrets: {
+        openaiApiKeyEnc: envOpenai ? encryptSecret(envOpenai) : undefined,
+        todoistApiTokenEnc: envTodoist ? encryptSecret(envTodoist) : undefined,
+        googleClientSecretEnc: envGoogleSecret ? encryptSecret(envGoogleSecret) : undefined,
+      },
+    },
+    chats,
+    messages,
+    suggestedTasks,
+    documents: docs,
+    meetings,
+    logs,
+  };
+
+  return { db, chunks };
+}
+
+class WorkspaceStore {
+  private db: WorkspaceDatabase;
+  private chunks: RagChunk[];
+
+  constructor() {
+    ensureDataDir();
+    if (fs.existsSync(DB_PATH) && fs.existsSync(VECTORS_PATH)) {
+      try {
+        this.db = JSON.parse(fs.readFileSync(DB_PATH, 'utf8')) as WorkspaceDatabase;
+        this.chunks = JSON.parse(fs.readFileSync(VECTORS_PATH, 'utf8')) as RagChunk[];
+        return;
+      } catch {
+        // fallback to fresh seed if corrupted
+      }
+    }
+    const seed = createSeedDatabase();
+    this.db = seed.db;
+    this.chunks = seed.chunks;
+    this.saveAll();
+  }
+
+  saveDb(): void {
+    ensureDataDir();
+    const tmp = `${DB_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(this.db, null, 2), 'utf8');
+    fs.renameSync(tmp, DB_PATH);
+  }
+
+  saveChunks(): void {
+    ensureDataDir();
+    const tmp = `${VECTORS_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(this.chunks), 'utf8');
+    fs.renameSync(tmp, VECTORS_PATH);
+  }
+
+  saveAll(): void {
+    this.saveDb();
+    this.saveChunks();
+  }
+
+  getDb(): WorkspaceDatabase {
+    return this.db;
+  }
+
+  getChunks(): RagChunk[] {
+    return this.chunks;
+  }
+
+  setChunksForSource(
+    sourceType: 'document' | 'meeting' | 'calendar',
+    sourceId: string,
+    newChunks: RagChunk[],
+  ): void {
+    this.chunks = this.chunks.filter(
+      (c) => !(c.sourceType === sourceType && c.sourceId === sourceId),
+    );
+    this.chunks.push(...newChunks);
+    this.saveChunks();
+  }
+
+  removeChunksForSource(sourceType: 'document' | 'meeting' | 'calendar', sourceId: string): void {
+    this.chunks = this.chunks.filter(
+      (c) => !(c.sourceType === sourceType && c.sourceId === sourceId),
+    );
+    this.saveChunks();
+  }
+
+  addLog(entry: Omit<DecisionCostLogEntry, 'id' | 'timestamp' | 'costRub'>): DecisionCostLogEntry {
+    const full: DecisionCostLogEntry = {
+      ...entry,
+      id: `log-${crypto.randomUUID().slice(0, 8)}`,
+      timestamp: new Date().toISOString(),
+      costRub: convertUsdToRub(entry.costUsd),
+    };
+    this.db.logs.unshift(full);
+    if (this.db.logs.length > 500) {
+      this.db.logs = this.db.logs.slice(0, 500);
+    }
+    this.saveDb();
+    return full;
+  }
+
+  getOpenAiKey(): string {
+    return (
+      decryptSecret(this.db.settings.secrets.openaiApiKeyEnc) ||
+      process.env.OPENAI_API_KEY?.trim() ||
+      ''
+    );
+  }
+
+  getTodoistToken(): string {
+    return (
+      decryptSecret(this.db.settings.secrets.todoistApiTokenEnc) ||
+      process.env.TODOIST_API_TOKEN?.trim() ||
+      ''
+    );
+  }
+
+  getGoogleCredentials(): {
+    clientId: string;
+    clientSecret: string;
+    redirectUri: string;
+    accessToken: string;
+    refreshToken: string;
+    tokenExpiry: number;
+  } {
+    const defaultRedirect = process.env.APP_URL
+      ? `${process.env.APP_URL.replace(/\/$/, '')}/auth/google/callback`
+      : 'http://localhost:3000/auth/google/callback';
+    return {
+      clientId: this.db.settings.googleClientId || process.env.GOOGLE_CLIENT_ID?.trim() || '',
+      clientSecret:
+        decryptSecret(this.db.settings.secrets.googleClientSecretEnc) ||
+        process.env.GOOGLE_CLIENT_SECRET?.trim() ||
+        '',
+      redirectUri: this.db.settings.googleRedirectUri || defaultRedirect,
+      accessToken: decryptSecret(this.db.settings.secrets.googleAccessTokenEnc),
+      refreshToken: decryptSecret(this.db.settings.secrets.googleRefreshTokenEnc),
+      tokenExpiry: this.db.settings.secrets.googleTokenExpiry || 0,
+    };
+  }
+
+  getPublicSettingsStatus(): SettingsStatus {
+    const openai = this.getOpenAiKey();
+    const todoist = this.getTodoistToken();
+    const google = this.getGoogleCredentials();
+    const effectiveCallbackUrl = process.env.APP_URL
+      ? `${process.env.APP_URL.replace(/\/$/, '')}/auth/google/callback`
+      : google.redirectUri;
+
+    return {
+      hasOpenaiKey: Boolean(openai),
+      openaiKeyMasked: maskSecret(openai),
+      openaiModel: this.db.settings.openaiModel || 'gpt-4o',
+      openaiCheckModel: this.db.settings.openaiCheckModel || 'gpt-6-luna',
+      openaiVerified: this.db.settings.openaiVerified,
+      openaiVerifyMessage: this.db.settings.openaiVerifyMessage,
+      hasTodoistToken: Boolean(todoist),
+      todoistTokenMasked: maskSecret(todoist),
+      todoistVerified: this.db.settings.todoistVerified,
+      todoistVerifyMessage: this.db.settings.todoistVerifyMessage,
+      googleClientId: google.clientId,
+      hasGoogleClientSecret: Boolean(google.clientSecret),
+      googleSecretMasked: maskSecret(google.clientSecret),
+      googleRedirectUri: google.redirectUri,
+      googleConnected: Boolean(google.accessToken || google.refreshToken) && this.db.settings.googleVerified,
+      googleVerifyMessage: this.db.settings.googleVerifyMessage,
+      effectiveCallbackUrl,
+    };
+  }
+}
+
+export const store = new WorkspaceStore();

@@ -1,0 +1,693 @@
+import {
+  Database,
+  ExternalLink,
+  FilePlus2,
+  FileSpreadsheet,
+  FileText,
+  Link2,
+  Loader2,
+  RefreshCw,
+  Save,
+  Search,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { DocumentItem, Language, RagSearchHit } from '../../types';
+
+interface DocumentsWorkspaceProps {
+  language: Language;
+  documents: DocumentItem[];
+  ragChunkCount: number;
+  onDocumentsChange: (docs: DocumentItem[], ragChunkCount: number) => void;
+  onLogRefresh: () => void;
+}
+
+const SOURCE_LABELS: Record<DocumentItem['sourceType'], string> = {
+  text: 'Plain Text',
+  rich: 'Rich Text',
+  file: 'Файл',
+  google_doc: 'Google Документ',
+  google_sheet: 'Google Таблица',
+  google_slide: 'Google Презентация',
+};
+
+function parseCsvPreview(csvText: string): string[][] {
+  return csvText
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0)
+    .slice(0, 60)
+    .map((line) => {
+      const cells: string[] = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          inQuotes = !inQuotes;
+        } else if (ch === ',' && !inQuotes) {
+          cells.push(cur.trim());
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      cells.push(cur.trim());
+      return cells;
+    });
+}
+
+export function DocumentsWorkspace({
+  language,
+  documents,
+  ragChunkCount,
+  onDocumentsChange,
+  onLogRefresh,
+}: DocumentsWorkspaceProps) {
+  const [selectedDocId, setSelectedDocId] = useState<string>(documents[0]?.id || '');
+  const [mode, setMode] = useState<'docs' | 'rag'>('docs');
+  const [showNewForm, setShowNewForm] = useState(false);
+  const [showGoogleModal, setShowGoogleModal] = useState(false);
+
+  const [newTitle, setNewTitle] = useState('');
+  const [newType, setNewType] = useState<'text' | 'rich'>('text');
+  const [newContent, setNewContent] = useState('');
+  const [googleUrl, setGoogleUrl] = useState('');
+  const [busyAction, setBusyAction] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Editor state for selected document
+  const selectedDoc = documents.find((d) => d.id === selectedDocId) || documents[0];
+  const [editTitle, setEditTitle] = useState('');
+  const [editContent, setEditContent] = useState('');
+  const [savingDoc, setSavingDoc] = useState(false);
+
+  // RAG search state
+  const [ragQuery, setRagQuery] = useState('');
+  const [ragHits, setRagHits] = useState<RagSearchHit[]>([]);
+  const [ragSearching, setRagSearching] = useState(false);
+  const [ragUsedOpenAi, setRagUsedOpenAi] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (selectedDoc) {
+      setSelectedDocId(selectedDoc.id);
+      setEditTitle(selectedDoc.title);
+      setEditContent(selectedDoc.content);
+    }
+  }, [selectedDoc?.id, selectedDoc?.updatedAt]);
+
+  const handleCreateDoc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyAction(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch('/api/documents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: newTitle.trim() || 'Новый документ',
+          sourceType: newType,
+          content: newContent,
+          richHtml:
+            newType === 'rich'
+              ? `<p>${newContent.replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br/>')}</p>`
+              : undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        document?: DocumentItem;
+        ragChunkCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.document) throw new Error(data.error || 'Ошибка создания документа');
+      onDocumentsChange([data.document, ...documents], data.ragChunkCount ?? ragChunkCount);
+      setSelectedDocId(data.document.id);
+      setShowNewForm(false);
+      setNewTitle('');
+      setNewContent('');
+      onLogRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleUploadFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setBusyAction(true);
+    setErrorMsg(null);
+    try {
+      const fd = new FormData();
+      Array.from(files).forEach((f) => fd.append('files', f));
+      const res = await fetch('/api/documents/upload', { method: 'POST', body: fd });
+      const data = (await res.json()) as {
+        documents?: DocumentItem[];
+        ragChunkCount?: number;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || 'Ошибка загрузки файлов');
+      const added = data.documents || [];
+      onDocumentsChange([...added, ...documents], data.ragChunkCount ?? ragChunkCount);
+      if (added[0]) setSelectedDocId(added[0].id);
+      onLogRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleAddGoogleLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!googleUrl.trim()) return;
+    setBusyAction(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch('/api/documents/google-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: googleUrl.trim() }),
+      });
+      const data = (await res.json()) as {
+        document?: DocumentItem;
+        ragChunkCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.document) throw new Error(data.error || 'Не удалось загрузить ссылку');
+      onDocumentsChange([data.document, ...documents], data.ragChunkCount ?? ragChunkCount);
+      setSelectedDocId(data.document.id);
+      setGoogleUrl('');
+      setShowGoogleModal(false);
+      onLogRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleSyncGoogleDoc = async (docId: string) => {
+    setBusyAction(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/documents/${encodeURIComponent(docId)}/sync`, {
+        method: 'POST',
+      });
+      const data = (await res.json()) as {
+        document?: DocumentItem;
+        ragChunkCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.document) throw new Error(data.error || 'Ошибка синхронизации');
+      onDocumentsChange(
+        documents.map((d) => (d.id === docId ? data.document! : d)),
+        data.ragChunkCount ?? ragChunkCount,
+      );
+      setEditTitle(data.document.title);
+      setEditContent(data.document.content);
+      onLogRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleSaveSelectedDoc = async () => {
+    if (!selectedDoc) return;
+    setSavingDoc(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/documents/${encodeURIComponent(selectedDoc.id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: editTitle.trim() || selectedDoc.title,
+          content: editContent,
+        }),
+      });
+      const data = (await res.json()) as {
+        document?: DocumentItem;
+        ragChunkCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.document) throw new Error(data.error || 'Ошибка сохранения');
+      onDocumentsChange(
+        documents.map((d) => (d.id === selectedDoc.id ? data.document! : d)),
+        data.ragChunkCount ?? ragChunkCount,
+      );
+      onLogRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingDoc(false);
+    }
+  };
+
+  const handleDeleteDoc = async (docId: string) => {
+    const res = await fetch(`/api/documents/${encodeURIComponent(docId)}`, {
+      method: 'DELETE',
+    });
+    const data = (await res.json()) as { ragChunkCount?: number };
+    const remaining = documents.filter((d) => d.id !== docId);
+    onDocumentsChange(remaining, data.ragChunkCount ?? ragChunkCount);
+    if (selectedDocId === docId) {
+      setSelectedDocId(remaining[0]?.id || '');
+    }
+  };
+
+  const handleRagSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ragQuery.trim()) return;
+    setRagSearching(true);
+    try {
+      const res = await fetch('/api/rag/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: ragQuery.trim(), topK: 8 }),
+      });
+      const data = (await res.json()) as {
+        hits: RagSearchHit[];
+        usedOpenAi: boolean;
+      };
+      setRagHits(data.hits || []);
+      setRagUsedOpenAi(Boolean(data.usedOpenAi));
+      onLogRefresh();
+    } finally {
+      setRagSearching(false);
+    }
+  };
+
+  const applyRichFormat = (marker: string) => {
+    setEditContent((prev) => `${prev}${prev.endsWith('\n') || !prev ? '' : '\n'}${marker} `);
+  };
+
+  return (
+    <div className="h-full flex flex-col overflow-hidden bg-white dark:bg-slate-900">
+      {/* Top Toolbar */}
+      <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('docs');
+              setShowNewForm((v) => !v);
+              setShowGoogleModal(false);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" />
+            <span>{language === 'ru' ? 'Создать документ' : 'Create Document'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={busyAction}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5 text-orange-600" />
+            <span>{language === 'ru' ? 'Добавить файл' : 'Upload File'}</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept=".pdf,.docx,.txt,.md,.csv,.json"
+            className="hidden"
+            onChange={(e) => handleUploadFiles(e.target.files)}
+          />
+
+          <button
+            type="button"
+            onClick={() => {
+              setMode('docs');
+              setShowGoogleModal((v) => !v);
+              setShowNewForm(false);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
+          >
+            <Link2 className="w-3.5 h-3.5 text-blue-600" />
+            <span>{language === 'ru' ? 'Google-ссылка' : 'Google Link'}</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setMode(mode === 'rag' ? 'docs' : 'rag')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+            mode === 'rag'
+              ? 'bg-orange-600 border-orange-600 text-white'
+              : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+          }`}
+        >
+          <Database className="w-3.5 h-3.5" />
+          <span>
+            {language === 'ru' ? 'База RAG' : 'RAG Index'} ({ragChunkCount})
+          </span>
+        </button>
+      </div>
+
+      {errorMsg && (
+        <div className="mx-5 mt-3 p-2.5 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300 shrink-0">
+          {errorMsg}
+        </div>
+      )}
+
+      {/* Create Blank/Plain/Rich Document Panel */}
+      {showNewForm && (
+        <form
+          onSubmit={handleCreateDoc}
+          className="mx-5 mt-3 p-4 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/40 dark:bg-slate-950 space-y-2.5 shrink-0"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              placeholder={language === 'ru' ? 'Название документа...' : 'Document title...'}
+              className="flex-1 min-w-[180px] px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+            />
+            <select
+              value={newType}
+              onChange={(e) => setNewType(e.target.value as 'text' | 'rich')}
+              className="px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+            >
+              <option value="text">Plain Text</option>
+              <option value="rich">Rich Text</option>
+            </select>
+          </div>
+          <textarea
+            rows={3}
+            value={newContent}
+            onChange={(e) => setNewContent(e.target.value)}
+            placeholder={
+              language === 'ru'
+                ? 'Текст документа (можно оставить пустым)...'
+                : 'Document text (optional)...'
+            }
+            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowNewForm(false)}
+              className="px-3 py-1.5 rounded-lg text-xs text-slate-600 dark:text-slate-300 cursor-pointer"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              disabled={busyAction}
+              className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
+            >
+              {busyAction ? '...' : 'Создать и индексировать'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Import Google Docs/Sheets/Slides Panel */}
+      {showGoogleModal && (
+        <form
+          onSubmit={handleAddGoogleLink}
+          className="mx-5 mt-3 p-4 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/40 dark:bg-slate-950 space-y-2 shrink-0"
+        >
+          <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
+            Вставьте открытую на чтение ссылку Google Документа, Таблицы или Презентации
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="url"
+              required
+              value={googleUrl}
+              onChange={(e) => setGoogleUrl(e.target.value)}
+              placeholder="https://docs.google.com/document/d/... или /spreadsheets/d/... или /presentation/d/..."
+              className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+            />
+            <button
+              type="submit"
+              disabled={busyAction}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer shrink-0"
+            >
+              {busyAction && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>Выгрузить</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Main Content Area: Documents Split OR RAG Explorer */}
+      {mode === 'rag' ? (
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h3 className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100">
+                  Векторный поиск по RAG-базе (IndexFlatIP)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Индексированы документы, Google-ссылки, совещания и события календаря · Всего чанков:{' '}
+                  <span className="font-mono font-semibold">{ragChunkCount}</span>
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleRagSearch} className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={ragQuery}
+                  onChange={(e) => setRagQuery(e.target.value)}
+                  placeholder="Введите смысловой запрос для поиска по чанкам..."
+                  className="w-full pl-8 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={ragSearching}
+                className="px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-medium cursor-pointer shrink-0"
+              >
+                {ragSearching ? 'Поиск...' : 'Найти чанки'}
+              </button>
+            </form>
+          </div>
+
+          {ragHits.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="text-xs text-slate-500">
+                Режим поиска:{' '}
+                {ragUsedOpenAi
+                  ? 'OpenAI Embeddings (text-embedding-3-small) + косинусное сходство'
+                  : 'Локальный гибридный индекс (укажите OpenAI-ключ для векторных эмбеддингов)'}
+              </div>
+              {ragHits.map((hit) => (
+                <div
+                  key={hit.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <div className="font-semibold text-slate-900 dark:text-slate-100">
+                      {hit.sourceTitle}{' '}
+                      <span className="font-normal text-slate-400">
+                        · чанк #{hit.chunkIndex + 1} ·{' '}
+                        {hit.sourceType === 'meeting'
+                          ? 'Совещание'
+                          : hit.sourceType === 'calendar'
+                            ? 'Календарь'
+                            : 'Документ'}
+                      </span>
+                    </div>
+                    <span className="font-mono text-blue-600 dark:text-blue-400 font-medium">
+                      score: {hit.score.toFixed(3)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 whitespace-pre-wrap leading-relaxed">
+                    {hit.text}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex-1 flex overflow-hidden">
+          {/* Documents List */}
+          <div className="w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 overflow-y-auto p-3 space-y-1.5">
+            {documents.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">
+                Нет документов
+              </div>
+            ) : (
+              documents.map((doc) => {
+                const active = selectedDoc?.id === doc.id;
+                return (
+                  <div
+                    key={doc.id}
+                    onClick={() => setSelectedDocId(doc.id)}
+                    className={`p-2.5 rounded-lg cursor-pointer transition-colors group border ${
+                      active
+                        ? 'bg-white dark:bg-slate-900 border-blue-300 dark:border-blue-800 shadow-xs'
+                        : 'border-transparent hover:bg-slate-200/60 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {doc.sourceType === 'google_sheet' ? (
+                          <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : (
+                          <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+                        )}
+                        <span className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {doc.title}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteDoc(doc.id);
+                        }}
+                        className="p-0.5 text-slate-400 hover:text-red-600 opacity-0 group-hover:opacity-100 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-1">
+                      <span>{SOURCE_LABELS[doc.sourceType]}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono">{doc.chunkCount} ч.</span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Selected Document Viewer & Editor */}
+          <div className="flex-1 flex flex-col overflow-hidden p-5">
+            {selectedDoc ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
+                  <input
+                    type="text"
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    className="flex-1 min-w-[200px] font-display font-semibold text-base text-slate-900 dark:text-slate-100 bg-transparent outline-none border-b border-transparent focus:border-blue-500 pb-0.5"
+                  />
+
+                  <div className="flex items-center gap-2">
+                    {selectedDoc.sourceUrl && (
+                      <>
+                        <a
+                          href={selectedDoc.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-blue-600 dark:text-blue-400 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <span>Google</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => handleSyncGoogleDoc(selectedDoc.id)}
+                          disabled={busyAction}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 ${busyAction ? 'animate-spin' : ''}`}
+                          />
+                          <span>Обновить</span>
+                        </button>
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleSaveSelectedDoc}
+                      disabled={savingDoc}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{savingDoc ? '...' : 'Сохранить'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {selectedDoc.sourceType === 'rich' && (
+                  <div className="flex items-center gap-1.5 py-2 border-b border-slate-100 dark:border-slate-800 text-xs shrink-0">
+                    <span className="text-slate-400 mr-1">Rich-формат:</span>
+                    <button
+                      type="button"
+                      onClick={() => applyRichFormat('##')}
+                      className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                    >
+                      H2
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyRichFormat('-')}
+                      className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      Список
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyRichFormat('**Выделение**')}
+                      className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold cursor-pointer"
+                    >
+                      B
+                    </button>
+                  </div>
+                )}
+
+                {selectedDoc.sourceType === 'google_sheet' ? (
+                  <div className="flex-1 overflow-auto mt-3 rounded-lg border border-slate-200 dark:border-slate-800">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {parseCsvPreview(editContent).map((row, rIdx) => (
+                          <tr
+                            key={rIdx}
+                            className={
+                              rIdx === 0
+                                ? 'bg-slate-50 dark:bg-slate-800/80 font-semibold'
+                                : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
+                            }
+                          >
+                            {row.map((cell, cIdx) => (
+                              <td
+                                key={cIdx}
+                                className="px-3 py-2 border-r last:border-r-0 border-slate-100 dark:border-slate-800 text-slate-700 dark:text-slate-300"
+                              >
+                                {cell}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <textarea
+                    value={editContent}
+                    onChange={(e) => setEditContent(e.target.value)}
+                    className="flex-1 mt-3 w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/60 p-4 text-sm text-slate-800 dark:text-slate-200 leading-relaxed outline-none focus:border-blue-500 resize-none font-sans"
+                  />
+                )}
+              </>
+            ) : (
+              <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                Выберите или создайте документ
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

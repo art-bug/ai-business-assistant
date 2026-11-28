@@ -1,0 +1,803 @@
+import OpenAI, { toFile } from 'openai';
+import type { CalendarEvent, TodoistProject, TodoistTask } from '../src/types.ts';
+import {
+  calculateCostUsd,
+  calculateWhisperCostUsd,
+  roundDurationSec,
+} from './pricing.ts';
+import { encryptSecret, store } from './storage.ts';
+
+const TODOIST_BASE = 'https://api.todoist.com/api/v1';
+
+export async function verifyOpenAiEcho(
+  apiKey: string,
+  modelName = 'gpt-6-luna',
+): Promise<{
+  ok: boolean;
+  message: string;
+  echoReply?: string;
+  promptTokens: number;
+  completionTokens: number;
+  durationSec: number;
+  costUsd: number;
+}> {
+  const started = Date.now();
+  const client = new OpenAI({ apiKey });
+  const echoToken = `ECHO_OK_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+
+  try {
+    const resp = await client.chat.completions.create({
+      model: modelName,
+      messages: [
+        {
+          role: 'system',
+          content: 'You are an echo verification endpoint. Repeat the exact user token.',
+        },
+        { role: 'user', content: echoToken },
+      ],
+      max_tokens: 32,
+      temperature: 0,
+    });
+    const durationMs = Date.now() - started;
+    const durationSec = roundDurationSec(durationMs);
+    const reply = resp.choices[0]?.message?.content?.trim() || '';
+    const promptTokens = resp.usage?.prompt_tokens ?? 0;
+    const completionTokens = resp.usage?.completion_tokens ?? 0;
+    const costUsd = calculateCostUsd(modelName, promptTokens, completionTokens);
+    const matched = reply.includes(echoToken);
+
+    store.addLog({
+      module: 'settings',
+      actionType: `Проверка OpenAI (${modelName})`,
+      decisionSummary: matched
+        ? `Эхо-запрос к ${modelName} успешно подтвержден`
+        : `Ответ получен от ${modelName}: «${reply.slice(0, 60)}»`,
+      reasoningSummary: `Отправлен контрольный эхо-токен ${echoToken} на модель ${modelName}.`,
+      toolsCalledRu: ['Проверка доступа OpenAI'],
+      status: 'success',
+      model: modelName,
+      promptTokens,
+      completionTokens,
+      totalTokens: promptTokens + completionTokens,
+      durationSec,
+      costUsd,
+    });
+
+    return {
+      ok: true,
+      message: matched
+        ? `Модель ${modelName} ответила корректно: "${reply}"`
+        : `Ответ получен (${modelName}): "${reply}"`,
+      echoReply: reply,
+      promptTokens,
+      completionTokens,
+      durationSec,
+      costUsd,
+    };
+  } catch (err) {
+    const durationSec = roundDurationSec(Date.now() - started);
+    const errMsg = err instanceof Error ? err.message : String(err);
+    store.addLog({
+      module: 'settings',
+      actionType: `Проверка OpenAI (${modelName})`,
+      decisionSummary: `Ошибка проверки модели ${modelName}`,
+      reasoningSummary: errMsg,
+      toolsCalledRu: ['Проверка доступа OpenAI'],
+      status: 'error',
+      model: modelName,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec,
+      costUsd: 0,
+    });
+    return {
+      ok: false,
+      message: errMsg,
+      promptTokens: 0,
+      completionTokens: 0,
+      durationSec,
+      costUsd: 0,
+    };
+  }
+}
+
+export async function transcribeAudioWithOpenAi(
+  buffer: Buffer,
+  fileName: string,
+  mimeType: string,
+): Promise<{
+  text: string;
+  durationSec: number;
+  audioDurationSec: number;
+  costUsd: number;
+}> {
+  const apiKey = store.getOpenAiKey();
+  if (!apiKey) {
+    throw new Error(
+      'Токен OpenAI не настроен. Укажите его в разделе «Настройки» для серверной расшифровки аудио и видео.',
+    );
+  }
+  const started = Date.now();
+  const client = new OpenAI({ apiKey });
+  const file = await toFile(buffer, fileName || 'audio.webm', {
+    type: mimeType || 'audio/webm',
+  });
+
+  const resp = await client.audio.transcriptions.create({
+    file,
+    model: 'whisper-1',
+    response_format: 'verbose_json',
+  });
+
+  const durationSec = roundDurationSec(Date.now() - started);
+  const audioDurationSec = Number(
+    (resp as unknown as { duration?: number }).duration ?? 15,
+  );
+  const costUsd = calculateWhisperCostUsd(audioDurationSec);
+  const text = (resp.text || '').trim();
+
+  store.addLog({
+    module: 'meetings',
+    actionType: 'Серверная транскрибация аудио/видео',
+    decisionSummary: `Расшифрован файл «${fileName}» (${text.length} симв.)`,
+    reasoningSummary: `Выполнена серверная расшифровка через OpenAI Whisper (длительность записи ~${Math.round(audioDurationSec)} с).`,
+    toolsCalledRu: ['Транскрибация речи (OpenAI Whisper)'],
+    status: 'success',
+    model: 'whisper-1',
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    durationSec,
+    costUsd,
+  });
+
+  return { text, durationSec, audioDurationSec, costUsd };
+}
+
+// ============================================================================
+// Todoist Unified API v1 (https://api.todoist.com/api/v1/)
+// ============================================================================
+
+async function todoistFetch<T>(
+  token: string,
+  endpoint: string,
+  init?: RequestInit,
+): Promise<T> {
+  const res = await fetch(`${TODOIST_BASE}${endpoint}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Todoist API (${res.status}): ${body || res.statusText}`);
+  }
+  if (res.status === 204) {
+    return {} as T;
+  }
+  const text = await res.text();
+  if (!text) return {} as T;
+  return JSON.parse(text) as T;
+}
+
+async function fetchAllTodoistPages<T>(token: string, pathPrefix: string): Promise<T[]> {
+  const all: T[] = [];
+  let cursor: string | null = null;
+  let guard = 0;
+  do {
+    const sep = pathPrefix.includes('?') ? '&' : '?';
+    const url: string = cursor
+      ? `${pathPrefix}${sep}limit=200&cursor=${encodeURIComponent(cursor)}`
+      : `${pathPrefix}${sep}limit=200`;
+    const page: { results?: T[]; next_cursor?: string | null } | T[] = await todoistFetch<
+      { results?: T[]; next_cursor?: string | null } | T[]
+    >(token, url);
+    if (Array.isArray(page)) {
+      all.push(...page);
+      cursor = null;
+    } else {
+      if (Array.isArray(page.results)) {
+        all.push(...page.results);
+      }
+      cursor = page.next_cursor || null;
+    }
+    guard += 1;
+  } while (cursor && guard < 20);
+  return all;
+}
+
+export async function fetchTodoistWorkspaceData(tokenOverride?: string): Promise<{
+  projects: TodoistProject[];
+  tasks: TodoistTask[];
+  durationSec: number;
+}> {
+  const token = tokenOverride || store.getTodoistToken();
+  if (!token) {
+    throw new Error('Токен Todoist не настроен');
+  }
+  const started = Date.now();
+  const [projects, tasks] = await Promise.all([
+    fetchAllTodoistPages<TodoistProject>(token, '/projects'),
+    fetchAllTodoistPages<TodoistTask>(token, '/tasks'),
+  ]);
+  const durationSec = roundDurationSec(Date.now() - started);
+
+  store.addLog({
+    module: 'tasks',
+    actionType: 'Синхронизация с Todoist API v1',
+    decisionSummary: `Загружено проектов: ${projects.length}, активных задач: ${tasks.length}`,
+    reasoningSummary: 'Выполнен реальный запрос к Todoist Unified API v1 (/projects и /tasks).',
+    toolsCalledRu: ['Чтение задач Todoist'],
+    status: 'success',
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    durationSec,
+    costUsd: 0,
+  });
+
+  return { projects, tasks, durationSec };
+}
+
+export async function createTodoistTaskApi(payload: {
+  content: string;
+  description?: string;
+  project_id?: string;
+  priority?: 1 | 2 | 3 | 4;
+  due_date?: string;
+}): Promise<TodoistTask> {
+  const token = store.getTodoistToken();
+  if (!token) throw new Error('Токен Todoist не настроен');
+  const started = Date.now();
+  const task = await todoistFetch<TodoistTask>(token, '/tasks', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  store.addLog({
+    module: 'tasks',
+    actionType: 'Создание задачи в Todoist',
+    decisionSummary: `Создана задача «${payload.content}»`,
+    reasoningSummary: 'Задача отправлена в Todoist API v1.',
+    toolsCalledRu: ['Создание задачи в Todoist'],
+    status: 'success',
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    durationSec: roundDurationSec(Date.now() - started),
+    costUsd: 0,
+  });
+  return task;
+}
+
+export async function updateTodoistTaskApi(
+  taskId: string,
+  payload: {
+    content?: string;
+    description?: string;
+    priority?: 1 | 2 | 3 | 4;
+    due_date?: string;
+  },
+): Promise<TodoistTask> {
+  const token = store.getTodoistToken();
+  if (!token) throw new Error('Токен Todoist не настроен');
+  const started = Date.now();
+  const task = await todoistFetch<TodoistTask>(token, `/tasks/${encodeURIComponent(taskId)}`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  store.addLog({
+    module: 'tasks',
+    actionType: 'Обновление задачи в Todoist',
+    decisionSummary: `Обновлена задача #${taskId}`,
+    reasoningSummary: 'Изменения сохранены в Todoist API v1.',
+    toolsCalledRu: ['Обновление задачи в Todoist'],
+    status: 'success',
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    durationSec: roundDurationSec(Date.now() - started),
+    costUsd: 0,
+  });
+  return task;
+}
+
+export async function toggleTodoistTaskApi(
+  taskId: string,
+  complete: boolean,
+): Promise<void> {
+  const token = store.getTodoistToken();
+  if (!token) throw new Error('Токен Todoist не настроен');
+  const started = Date.now();
+  const action = complete ? 'close' : 'reopen';
+  await todoistFetch(token, `/tasks/${encodeURIComponent(taskId)}/${action}`, {
+    method: 'POST',
+  });
+  store.addLog({
+    module: 'tasks',
+    actionType: complete ? 'Завершение задачи Todoist' : 'Возврат задачи Todoist',
+    decisionSummary: `Задача #${taskId} ${complete ? 'закрыта' : 'переоткрыта'}`,
+    reasoningSummary: `Выполнен вызов /tasks/${taskId}/${action} в Todoist API v1.`,
+    toolsCalledRu: ['Изменение статуса задачи Todoist'],
+    status: 'success',
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    durationSec: roundDurationSec(Date.now() - started),
+    costUsd: 0,
+  });
+}
+
+export async function deleteTodoistTaskApi(taskId: string): Promise<void> {
+  const token = store.getTodoistToken();
+  if (!token) throw new Error('Токен Todoist не настроен');
+  const started = Date.now();
+  await todoistFetch(token, `/tasks/${encodeURIComponent(taskId)}`, {
+    method: 'DELETE',
+  });
+  store.addLog({
+    module: 'tasks',
+    actionType: 'Удаление задачи Todoist',
+    decisionSummary: `Удалена задача #${taskId}`,
+    reasoningSummary: 'Удаление выполнено через Todoist API v1.',
+    toolsCalledRu: ['Удаление задачи Todoist'],
+    status: 'success',
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    durationSec: roundDurationSec(Date.now() - started),
+    costUsd: 0,
+  });
+}
+
+// ============================================================================
+// Google Calendar OAuth2 & API v3
+// ============================================================================
+
+export function buildGoogleOAuthUrl(): string {
+  const creds = store.getGoogleCredentials();
+  if (!creds.clientId || !creds.redirectUri) {
+    throw new Error('Заполните Google Client ID и Redirect URI в Настройках.');
+  }
+  const params = new URLSearchParams({
+    client_id: creds.clientId,
+    redirect_uri: creds.redirectUri,
+    response_type: 'code',
+    scope: 'https://www.googleapis.com/auth/calendar',
+    access_type: 'offline',
+    prompt: 'consent',
+    include_granted_scopes: 'true',
+  });
+  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+
+export async function exchangeGoogleAuthCode(code: string): Promise<void> {
+  const creds = store.getGoogleCredentials();
+  if (!creds.clientId || !creds.clientSecret || !creds.redirectUri) {
+    throw new Error('Не заполнены учетные данные Google OAuth');
+  }
+  const started = Date.now();
+  const body = new URLSearchParams({
+    code,
+    client_id: creds.clientId,
+    client_secret: creds.clientSecret,
+    redirect_uri: creds.redirectUri,
+    grant_type: 'authorization_code',
+  });
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+  const data = (await res.json()) as {
+    access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+    error?: string;
+    error_description?: string;
+  };
+  if (!res.ok || !data.access_token) {
+    throw new Error(data.error_description || data.error || 'Ошибка обмена кода Google OAuth');
+  }
+
+  const db = store.getDb();
+  db.settings.secrets.googleAccessTokenEnc = encryptSecret(data.access_token);
+  if (data.refresh_token) {
+    db.settings.secrets.googleRefreshTokenEnc = encryptSecret(data.refresh_token);
+  }
+  db.settings.secrets.googleTokenExpiry = Date.now() + (data.expires_in ?? 3600) * 1000;
+  db.settings.googleVerified = true;
+  db.settings.googleVerifyMessage = 'OAuth подключен и подтвержден';
+  store.saveDb();
+
+  store.addLog({
+    module: 'settings',
+    actionType: 'Авторизация Google Calendar OAuth',
+    decisionSummary: 'Токены Google Calendar успешно получены и сохранены на сервере',
+    reasoningSummary: 'Выполнен обмен кода авторизации OAuth 2.0 с шифрованием токенов.',
+    toolsCalledRu: ['Подключение Google Calendar'],
+    status: 'success',
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    durationSec: roundDurationSec(Date.now() - started),
+    costUsd: 0,
+  });
+}
+
+async function getValidGoogleAccessToken(): Promise<string> {
+  const creds = store.getGoogleCredentials();
+  if (!creds.accessToken && !creds.refreshToken) {
+    throw new Error('Google Calendar не авторизован. Нажмите «Проверить» в Настройках.');
+  }
+  if (creds.accessToken && creds.tokenExpiry > Date.now() + 60_000) {
+    return creds.accessToken;
+  }
+  if (!creds.refreshToken || !creds.clientId || !creds.clientSecret) {
+    if (creds.accessToken) return creds.accessToken;
+    throw new Error('Требуется повторная авторизация Google Calendar');
+  }
+  const body = new URLSearchParams({
+    client_id: creds.clientId,
+    client_secret: creds.clientSecret,
+    refresh_token: creds.refreshToken,
+    grant_type: 'refresh_token',
+  });
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+  const data = (await res.json()) as {
+    access_token?: string;
+    expires_in?: number;
+    error_description?: string;
+  };
+  if (!res.ok || !data.access_token) {
+    throw new Error(data.error_description || 'Не удалось обновить токен Google Calendar');
+  }
+  const db = store.getDb();
+  db.settings.secrets.googleAccessTokenEnc = encryptSecret(data.access_token);
+  db.settings.secrets.googleTokenExpiry = Date.now() + (data.expires_in ?? 3600) * 1000;
+  store.saveDb();
+  return data.access_token;
+}
+
+export async function verifyGoogleCalendarConnection(): Promise<{
+  ok: boolean;
+  message: string;
+  calendarSummary?: string;
+}> {
+  const started = Date.now();
+  try {
+    const token = await getValidGoogleAccessToken();
+    const res = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = (await res.json()) as { summary?: string; error?: { message?: string } };
+    if (!res.ok) {
+      throw new Error(data.error?.message || `HTTP ${res.status}`);
+    }
+    const db = store.getDb();
+    db.settings.googleVerified = true;
+    db.settings.googleVerifyMessage = `Подключен календарь: ${data.summary || 'primary'}`;
+    store.saveDb();
+
+    store.addLog({
+      module: 'settings',
+      actionType: 'Проверка Google Calendar',
+      decisionSummary: `Подтвержден доступ к календарю «${data.summary || 'primary'}»`,
+      reasoningSummary: 'Проверен токен через Google Calendar API v3 (/calendars/primary).',
+      toolsCalledRu: ['Проверка доступа Google Calendar'],
+      status: 'success',
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec: roundDurationSec(Date.now() - started),
+      costUsd: 0,
+    });
+    return {
+      ok: true,
+      message: `Подключен календарь: ${data.summary || 'primary'}`,
+      calendarSummary: data.summary,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, message: msg };
+  }
+}
+
+export async function fetchGoogleCalendarEvents(
+  timeMin: string,
+  timeMax: string,
+): Promise<CalendarEvent[]> {
+  const token = await getValidGoogleAccessToken();
+  const started = Date.now();
+  const params = new URLSearchParams({
+    timeMin,
+    timeMax,
+    singleEvents: 'true',
+    orderBy: 'startTime',
+    maxResults: '100',
+  });
+  const res = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const data = (await res.json()) as {
+    items?: Array<{
+      id: string;
+      summary?: string;
+      description?: string;
+      location?: string;
+      colorId?: string;
+      htmlLink?: string;
+      hangoutLink?: string;
+      start?: { dateTime?: string; date?: string };
+      end?: { dateTime?: string; date?: string };
+      attendees?: Array<{ email: string; displayName?: string; responseStatus?: string }>;
+    }>;
+    error?: { message?: string };
+  };
+  if (!res.ok) {
+    throw new Error(data.error?.message || `Google Calendar HTTP ${res.status}`);
+  }
+
+  const events: CalendarEvent[] = (data.items || []).map((ev) => ({
+    id: ev.id,
+    summary: ev.summary || '(Без названия)',
+    description: ev.description,
+    location: ev.location,
+    colorId: ev.colorId,
+    htmlLink: ev.htmlLink,
+    hangoutLink: ev.hangoutLink,
+    allDay: Boolean(ev.start?.date && !ev.start?.dateTime),
+    start: ev.start?.dateTime || ev.start?.date || '',
+    end: ev.end?.dateTime || ev.end?.date || '',
+    attendees: ev.attendees,
+  }));
+
+  store.addLog({
+    module: 'calendar',
+    actionType: 'Загрузка событий Google Календаря',
+    decisionSummary: `Загружено событий за неделю: ${events.length}`,
+    reasoningSummary: `Запрос событий в диапазоне ${timeMin.slice(0, 10)} — ${timeMax.slice(0, 10)}.`,
+    toolsCalledRu: ['Чтение Google Календаря'],
+    status: 'success',
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    durationSec: roundDurationSec(Date.now() - started),
+    costUsd: 0,
+  });
+
+  return events;
+}
+
+export async function createGoogleCalendarEventApi(payload: {
+  summary: string;
+  description?: string;
+  location?: string;
+  start: string;
+  end: string;
+  colorId?: string;
+}): Promise<CalendarEvent> {
+  const token = await getValidGoogleAccessToken();
+  const started = Date.now();
+  const res = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      summary: payload.summary,
+      description: payload.description,
+      location: payload.location,
+      colorId: payload.colorId,
+      start: { dateTime: new Date(payload.start).toISOString() },
+      end: { dateTime: new Date(payload.end).toISOString() },
+    }),
+  });
+  const ev = (await res.json()) as {
+    id: string;
+    summary?: string;
+    description?: string;
+    location?: string;
+    colorId?: string;
+    htmlLink?: string;
+    hangoutLink?: string;
+    start?: { dateTime?: string; date?: string };
+    end?: { dateTime?: string; date?: string };
+    error?: { message?: string };
+  };
+  if (!res.ok) {
+    throw new Error(ev.error?.message || `Google Calendar HTTP ${res.status}`);
+  }
+  store.addLog({
+    module: 'calendar',
+    actionType: 'Создание события в Google Календаре',
+    decisionSummary: `Создано событие «${payload.summary}»`,
+    reasoningSummary: 'Событие записано через Google Calendar API v3.',
+    toolsCalledRu: ['Создание события в Google Календаре'],
+    status: 'success',
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    durationSec: roundDurationSec(Date.now() - started),
+    costUsd: 0,
+  });
+
+  return {
+    id: ev.id,
+    summary: ev.summary || payload.summary,
+    description: ev.description,
+    location: ev.location,
+    colorId: ev.colorId,
+    htmlLink: ev.htmlLink,
+    hangoutLink: ev.hangoutLink,
+    start: ev.start?.dateTime || ev.start?.date || payload.start,
+    end: ev.end?.dateTime || ev.end?.date || payload.end,
+  };
+}
+
+export async function deleteGoogleCalendarEventApi(eventId: string): Promise<void> {
+  const token = await getValidGoogleAccessToken();
+  const started = Date.now();
+  const res = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  );
+  if (!res.ok && res.status !== 204) {
+    const errText = await res.text();
+    throw new Error(errText || `Google Calendar HTTP ${res.status}`);
+  }
+  store.addLog({
+    module: 'calendar',
+    actionType: 'Удаление события в Google Календаре',
+    decisionSummary: `Удалено событие #${eventId}`,
+    reasoningSummary: 'Удалено через Google Calendar API v3.',
+    toolsCalledRu: ['Удаление события Google Календаря'],
+    status: 'success',
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    durationSec: roundDurationSec(Date.now() - started),
+    costUsd: 0,
+  });
+}
+
+// ============================================================================
+// Google Docs / Sheets / Slides Public Exporter (SSRF-safe)
+// ============================================================================
+
+export function parseGoogleWorkspaceUrl(rawUrl: string): {
+  kind: 'google_doc' | 'google_sheet' | 'google_slide';
+  fileId: string;
+  exportUrl: string;
+  viewUrl: string;
+} {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new Error('Некорректный формат ссылки');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Разрешены только HTTPS-ссылки Google Документов, Таблиц или Презентаций');
+  }
+  if (parsed.hostname !== 'docs.google.com') {
+    throw new Error('Поддерживаются только публичные ссылки домена docs.google.com');
+  }
+
+  const docMatch = parsed.pathname.match(/\/document\/d\/([a-zA-Z0-9_-]+)/);
+  if (docMatch) {
+    const id = docMatch[1];
+    return {
+      kind: 'google_doc',
+      fileId: id,
+      exportUrl: `https://docs.google.com/document/d/${id}/export?format=txt`,
+      viewUrl: `https://docs.google.com/document/d/${id}/edit`,
+    };
+  }
+
+  const sheetMatch = parsed.pathname.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+  if (sheetMatch) {
+    const id = sheetMatch[1];
+    const gid = parsed.searchParams.get('gid') || '0';
+    return {
+      kind: 'google_sheet',
+      fileId: id,
+      exportUrl: `https://docs.google.com/spreadsheets/d/${id}/export?format=csv&gid=${encodeURIComponent(gid)}`,
+      viewUrl: `https://docs.google.com/spreadsheets/d/${id}/edit`,
+    };
+  }
+
+  const slideMatch = parsed.pathname.match(/\/presentation\/d\/([a-zA-Z0-9_-]+)/);
+  if (slideMatch) {
+    const id = slideMatch[1];
+    return {
+      kind: 'google_slide',
+      fileId: id,
+      exportUrl: `https://docs.google.com/presentation/d/${id}/export/txt`,
+      viewUrl: `https://docs.google.com/presentation/d/${id}/edit`,
+    };
+  }
+
+  throw new Error(
+    'Не удалось распознать ID Google Документа, Таблицы или Презентации в ссылке',
+  );
+}
+
+export async function fetchPublicGoogleDocument(rawUrl: string): Promise<{
+  kind: 'google_doc' | 'google_sheet' | 'google_slide';
+  title: string;
+  content: string;
+  canonicalUrl: string;
+}> {
+  const info = parseGoogleWorkspaceUrl(rawUrl);
+  const started = Date.now();
+
+  const [exportRes, metaRes] = await Promise.all([
+    fetch(info.exportUrl, { redirect: 'follow' }),
+    fetch(info.viewUrl, { redirect: 'follow' }).catch(() => null),
+  ]);
+
+  if (!exportRes.ok) {
+    throw new Error(
+      `Не удалось выгрузить файл Google (HTTP ${exportRes.status}). Убедитесь, что доступ открыт по ссылке на чтение.`,
+    );
+  }
+  const contentType = exportRes.headers.get('content-type') || '';
+  const text = (await exportRes.text()).trim();
+  if (contentType.includes('text/html') && text.includes('ServiceLogin')) {
+    throw new Error('Документ закрыт авторизацией. Откройте доступ «Все, у кого есть ссылка — Читатель».');
+  }
+
+  let title = '';
+  if (metaRes && metaRes.ok) {
+    const html = await metaRes.text();
+    const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
+    if (titleMatch) {
+      title = titleMatch[1]
+        .replace(/\s*-\s*Google\s+(Docs|Sheets|Slides|Документы|Таблицы|Презентации)\s*$/i, '')
+        .trim();
+    }
+  }
+  if (!title) {
+    const fallbackNames = {
+      google_doc: 'Google Документ',
+      google_sheet: 'Google Таблица',
+      google_slide: 'Google Презентация',
+    };
+    title = `${fallbackNames[info.kind]} (${info.fileId.slice(0, 8)})`;
+  }
+
+  store.addLog({
+    module: 'documents',
+    actionType: 'Загрузка публичной Google-ссылки',
+    decisionSummary: `Выгружен документ «${title}» (${text.length} симв.)`,
+    reasoningSummary: `Содержимое загружено напрямую с docs.google.com по публичной экспорт-ссылке.`,
+    toolsCalledRu: ['Чтение Google-документа'],
+    status: 'success',
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    durationSec: roundDurationSec(Date.now() - started),
+    costUsd: 0,
+    details: rawUrl,
+  });
+
+  return {
+    kind: info.kind,
+    title,
+    content: text,
+    canonicalUrl: info.viewUrl,
+  };
+}
