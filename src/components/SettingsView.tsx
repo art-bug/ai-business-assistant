@@ -5,9 +5,10 @@ import {
   ExternalLink,
   KeyRound,
   Loader2,
+  RefreshCw,
   XCircle,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Language, SettingsStatus } from '../types';
 
 interface SettingsViewProps {
@@ -26,6 +27,9 @@ export function SettingsView({
   onBack,
 }: SettingsViewProps) {
   const [openaiToken, setOpenaiToken] = useState('');
+  const [openaiBaseUrl, setOpenaiBaseUrl] = useState(
+    settings.openaiBaseUrl || 'https://api.openai.com/v1',
+  );
   const [openaiModel, setOpenaiModel] = useState(settings.openaiModel || 'gpt-4o');
   const [openaiCheckModel, setOpenaiCheckModel] = useState(
     settings.openaiCheckModel || 'gpt-6-luna',
@@ -33,13 +37,57 @@ export function SettingsView({
   const [mcpServerUrl, setMcpServerUrl] = useState(
     settings.openaiMcpServerUrl || '',
   );
+  const [mcpAuthToken, setMcpAuthToken] = useState('');
   const [openaiBusy, setOpenaiBusy] = useState(false);
+  const [modelsBusy, setModelsBusy] = useState(false);
   const [openaiStatusText, setOpenaiStatusText] = useState(
     settings.openaiVerifyMessage || '',
   );
   const [openaiStatusOk, setOpenaiStatusOk] = useState<boolean | null>(
     settings.hasOpenaiKey ? settings.openaiVerified : null,
   );
+
+  useEffect(() => {
+    setOpenaiBaseUrl(settings.openaiBaseUrl || 'https://api.openai.com/v1');
+    setOpenaiModel(settings.openaiModel || 'gpt-4o');
+    setOpenaiCheckModel(settings.openaiCheckModel || 'gpt-6-luna');
+    setMcpServerUrl(settings.openaiMcpServerUrl || '');
+  }, [
+    settings.openaiBaseUrl,
+    settings.openaiModel,
+    settings.openaiCheckModel,
+    settings.openaiMcpServerUrl,
+  ]);
+
+  const modelOptions = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...(settings.availableModels || []),
+          openaiModel,
+          openaiCheckModel,
+        ].filter(Boolean)),
+      ),
+    [settings.availableModels, openaiModel, openaiCheckModel],
+  );
+
+  const handleRefreshModels = async () => {
+    setModelsBusy(true);
+    try {
+      const res = await fetch('/api/settings/openai/models');
+      const data = (await res.json()) as {
+        settings?: SettingsStatus;
+        error?: string;
+      };
+      if (data.settings) onSettingsUpdated(data.settings);
+      if (!res.ok && data.error) {
+        setOpenaiStatusOk(false);
+        setOpenaiStatusText(data.error);
+      }
+    } finally {
+      setModelsBusy(false);
+    }
+  };
 
   const [todoistToken, setTodoistToken] = useState('');
   const [todoistBusy, setTodoistBusy] = useState(false);
@@ -108,9 +156,11 @@ export function SettingsView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           apiKey: openaiToken.trim() || undefined,
+          openaiBaseUrl: openaiBaseUrl.trim(),
           openaiModel,
           openaiCheckModel,
           mcpServerUrl,
+          mcpAuthToken: mcpAuthToken.trim() || undefined,
         }),
       });
       const data = (await res.json()) as { settings?: SettingsStatus; error?: string };
@@ -119,12 +169,16 @@ export function SettingsView({
         setOpenaiStatusText(data.error || 'Ошибка сохранения настроек OpenAI');
         return;
       }
-      if (data.settings) onSettingsUpdated(data.settings);
+      if (data.settings) {
+        onSettingsUpdated(data.settings);
+        setOpenaiBaseUrl(data.settings.openaiBaseUrl);
+      }
       setOpenaiToken('');
+      setMcpAuthToken('');
       setOpenaiStatusText(
         mcpServerUrl.trim()
-          ? 'Токен OpenAI и MCP-сервер сохранены на сервере'
-          : 'Токен OpenAI сохранён на сервере',
+          ? 'Параметры OpenAI / шлюза и MCP-сервера сохранены на сервере'
+          : 'Параметры OpenAI / шлюза сохранены на сервере',
       );
       setOpenaiStatusOk(null);
       onLogRefresh();
@@ -141,8 +195,10 @@ export function SettingsView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           apiKey: openaiToken.trim() || undefined,
+          openaiBaseUrl: openaiBaseUrl.trim(),
           checkModel: openaiCheckModel,
           mcpServerUrl,
+          mcpAuthToken: mcpAuthToken.trim() || undefined,
         }),
       });
       const data = (await res.json()) as {
@@ -152,8 +208,14 @@ export function SettingsView({
       };
       setOpenaiStatusOk(data.ok);
       setOpenaiStatusText(data.message);
-      if (data.settings) onSettingsUpdated(data.settings);
-      if (data.ok) setOpenaiToken('');
+      if (data.settings) {
+        onSettingsUpdated(data.settings);
+        setOpenaiBaseUrl(data.settings.openaiBaseUrl);
+      }
+      if (data.ok) {
+        setOpenaiToken('');
+        setMcpAuthToken('');
+      }
       onLogRefresh();
     } finally {
       setOpenaiBusy(false);
@@ -317,17 +379,12 @@ export function SettingsView({
               </h2>
             </div>
 
-            {/* 1. OpenAI Token + Save + Verify (GPT-6 Luna echo) */}
-            <div className="space-y-2.5 pb-5 border-b border-slate-100 dark:border-slate-800">
+            {/* 1. OpenAI / API Token + Base URL + MCP + Save + Verify */}
+            <div className="space-y-3 pb-5 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  Токен OpenAI
+                  Токен OpenAI / API
                 </label>
-                {settings.hasOpenaiKey && (
-                  <span className="font-mono text-[11px] text-slate-400">
-                    {settings.openaiKeyMasked}
-                  </span>
-                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -338,7 +395,7 @@ export function SettingsView({
                   placeholder={
                     settings.hasOpenaiKey
                       ? '•••••••••••• (введите новый для замены)'
-                      : 'sk-...'
+                      : 'Введите API-токен...'
                   }
                   className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
                 />
@@ -363,22 +420,51 @@ export function SettingsView({
 
               <div>
                 <label className="block text-[11px] text-slate-500 mb-1">
-                  MCP-сервер для OpenAI (URL, необязательно)
+                  OpenAI API Base URL (необязательно)
+                </label>
+                <input
+                  type="url"
+                  value={openaiBaseUrl}
+                  onChange={(e) => setOpenaiBaseUrl(e.target.value)}
+                  placeholder="https://api.openai.com/v1"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  MCP-сервер (URL, необязательно)
                 </label>
                 <input
                   type="url"
                   value={mcpServerUrl}
                   onChange={(e) => setMcpServerUrl(e.target.value)}
-                  placeholder="https://mcp.example.com/sse"
+                  placeholder="https://example.com/mcp"
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
                 />
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Если указан URL, агент подключает инструменты MCP-сервера при каждом запросе.
-                </p>
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">
+                  Bearer-токен MCP (необязательно)
+                </label>
+                <input
+                  type="password"
+                  value={mcpAuthToken}
+                  onChange={(e) => setMcpAuthToken(e.target.value)}
+                  placeholder={
+                    settings.hasMcpAuthToken
+                      ? '•••••••••••• (введите новый для замены)'
+                      : 'Оставьте пустым, чтобы передавать токен OpenAI'
+                  }
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
+                />
               </div>
 
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Проверка отправляет эхо-запрос к модели <span className="font-mono">{openaiCheckModel}</span>.
+                Проверка отправляет эхо-запрос к модели{' '}
+                <span className="font-mono">{openaiCheckModel}</span>. При наличии MCP-сервера
+                запрашивается список инструментов с Bearer-авторизацией.
               </p>
 
               {openaiStatusText && (
@@ -408,11 +494,6 @@ export function SettingsView({
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                   Токен Todoist
                 </label>
-                {settings.hasTodoistToken && (
-                  <span className="font-mono text-[11px] text-slate-400">
-                    {settings.todoistTokenMasked}
-                  </span>
-                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -477,11 +558,6 @@ export function SettingsView({
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                   Google Calendar
                 </label>
-                {settings.hasGoogleClientSecret && (
-                  <span className="font-mono text-[11px] text-slate-400">
-                    Secret: {settings.googleSecretMasked}
-                  </span>
-                )}
               </div>
 
               <div className="space-y-2">
@@ -590,13 +666,11 @@ export function SettingsView({
                   onChange={(e) => setOpenaiModel(e.target.value)}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono outline-none focus:border-blue-500"
                 >
-                  <option value="gpt-4o">gpt-4o</option>
-                  <option value="gpt-4.1">gpt-4.1</option>
-                  <option value="gpt-4.1-mini">gpt-4.1-mini</option>
-                  <option value="gpt-4o-mini">gpt-4o-mini</option>
-                  <option value="gpt-5">gpt-5</option>
-                  <option value="gpt-6-luna">gpt-6-luna</option>
-                  <option value="o3-mini">o3-mini</option>
+                  {modelOptions.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -609,22 +683,33 @@ export function SettingsView({
                   onChange={(e) => setOpenaiCheckModel(e.target.value)}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono outline-none focus:border-blue-500"
                 >
-                  <option value="gpt-6-luna">gpt-6-luna</option>
-                  <option value="gpt-4o">gpt-4o</option>
-                  <option value="gpt-4.1">gpt-4.1</option>
-                  <option value="gpt-5">gpt-5</option>
-                  <option value="gpt-4o-mini">gpt-4o-mini</option>
+                  {modelOptions.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
                 </select>
               </div>
 
-              <button
-                type="button"
-                onClick={handleSaveOpenai}
-                disabled={openaiBusy}
-                className="px-3.5 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-medium cursor-pointer"
-              >
-                Применить параметры моделей
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSaveOpenai}
+                  disabled={openaiBusy}
+                  className="px-3.5 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-medium cursor-pointer"
+                >
+                  Применить параметры моделей
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRefreshModels}
+                  disabled={modelsBusy || !settings.hasOpenaiKey}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${modelsBusy ? 'animate-spin' : ''}`} />
+                  <span>Обновить модели</span>
+                </button>
+              </div>
             </div>
 
             <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">

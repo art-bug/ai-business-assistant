@@ -15,6 +15,7 @@ import { convertUsdToRub } from './pricing.ts';
 
 export interface StoredSecrets {
   openaiApiKeyEnc?: string;
+  mcpAuthTokenEnc?: string;
   todoistApiTokenEnc?: string;
   googleClientSecretEnc?: string;
   googleAccessTokenEnc?: string;
@@ -23,8 +24,10 @@ export interface StoredSecrets {
 }
 
 export interface StoredSettings {
+  openaiBaseUrl?: string;
   openaiModel: string;
   openaiCheckModel: string;
+  openaiAvailableModels?: string[];
   openaiMcpServerUrl: string;
   openaiVerified: boolean;
   openaiVerifyMessage: string;
@@ -751,6 +754,7 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
 
   const db: WorkspaceDatabase = {
     settings: {
+      openaiBaseUrl: process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1',
       openaiModel: 'gpt-4o',
       openaiCheckModel: 'gpt-6-luna',
       openaiMcpServerUrl: '',
@@ -869,6 +873,25 @@ class WorkspaceStore {
     );
   }
 
+  getOpenAiBaseUrl(): string {
+    return (
+      (this.db.settings.openaiBaseUrl || '').trim() ||
+      process.env.OPENAI_BASE_URL?.trim() ||
+      'https://api.openai.com/v1'
+    );
+  }
+
+  getMcpAuthToken(): string {
+    return (
+      decryptSecret(this.db.settings.secrets.mcpAuthTokenEnc) ||
+      this.getOpenAiKey()
+    );
+  }
+
+  getDedicatedMcpAuthToken(): string {
+    return decryptSecret(this.db.settings.secrets.mcpAuthTokenEnc);
+  }
+
   getTodoistToken(): string {
     return (
       decryptSecret(this.db.settings.secrets.todoistApiTokenEnc) ||
@@ -903,27 +926,48 @@ class WorkspaceStore {
 
   getPublicSettingsStatus(): SettingsStatus {
     const openai = this.getOpenAiKey();
+    const dedicatedMcpToken = this.getDedicatedMcpAuthToken();
     const todoist = this.getTodoistToken();
     const google = this.getGoogleCredentials();
     const effectiveCallbackUrl = process.env.APP_URL
       ? `${process.env.APP_URL.replace(/\/$/, '')}/auth/google/callback`
       : google.redirectUri;
 
+    const defaultModels = [
+      'gpt-4o',
+      'gpt-4.1',
+      'gpt-4.1-mini',
+      'gpt-4o-mini',
+      'gpt-5',
+      'gpt-6-luna',
+      'o3-mini',
+    ];
+    const storedModels = Array.isArray(this.db.settings.openaiAvailableModels)
+      ? this.db.settings.openaiAvailableModels
+      : [];
+    const availableModels = Array.from(
+      new Set([
+        ...(storedModels.length > 0 ? storedModels : defaultModels),
+        this.db.settings.openaiModel || 'gpt-4o',
+        this.db.settings.openaiCheckModel || 'gpt-6-luna',
+      ]),
+    );
+
     return {
       hasOpenaiKey: Boolean(openai),
-      openaiKeyMasked: maskSecret(openai),
+      openaiBaseUrl: this.getOpenAiBaseUrl(),
       openaiModel: this.db.settings.openaiModel || 'gpt-4o',
       openaiCheckModel: this.db.settings.openaiCheckModel || 'gpt-6-luna',
+      availableModels,
       openaiMcpServerUrl: this.db.settings.openaiMcpServerUrl || '',
+      hasMcpAuthToken: Boolean(dedicatedMcpToken),
       openaiVerified: this.db.settings.openaiVerified,
       openaiVerifyMessage: this.db.settings.openaiVerifyMessage,
       hasTodoistToken: Boolean(todoist),
-      todoistTokenMasked: maskSecret(todoist),
       todoistVerified: this.db.settings.todoistVerified,
       todoistVerifyMessage: this.db.settings.todoistVerifyMessage,
       googleClientId: google.clientId,
       hasGoogleClientSecret: Boolean(google.clientSecret),
-      googleSecretMasked: maskSecret(google.clientSecret),
       googleRedirectUri: google.redirectUri,
       googleConnected: Boolean(google.accessToken || google.refreshToken) && this.db.settings.googleVerified,
       googleVerifyMessage: this.db.settings.googleVerifyMessage,

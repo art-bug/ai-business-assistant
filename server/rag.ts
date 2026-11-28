@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import OpenAI from 'openai';
 import type { RagChunk, RagSearchHit } from '../src/types.ts';
+import { createOpenAiClient } from './integrations.ts';
 import { calculateCostUsd, roundDurationSec } from './pricing.ts';
 import { computeLocalHashEmbedding, splitTextIntoChunks, store } from './storage.ts';
 
@@ -41,14 +41,20 @@ async function computeOpenAiEmbeddings(
 ): Promise<{ embeddings: number[][]; promptTokens: number; durationMs: number } | null> {
   if (!apiKey || texts.length === 0) return null;
   const started = Date.now();
-  const client = new OpenAI({ apiKey });
-  const response = await client.embeddings.create({
-    model: EMBEDDING_MODEL,
-    input: texts,
-  });
+  const client = createOpenAiClient(apiKey);
+  const embeddings: number[][] = [];
+  let promptTokens = 0;
+  const batchSize = 8;
+  for (let i = 0; i < texts.length; i += batchSize) {
+    const batch = texts.slice(i, i + batchSize).map((t) => t.slice(0, 2800));
+    const response = await client.embeddings.create({
+      model: EMBEDDING_MODEL,
+      input: batch,
+    });
+    promptTokens += response.usage?.prompt_tokens ?? 0;
+    embeddings.push(...response.data.map((d) => d.embedding));
+  }
   const durationMs = Date.now() - started;
-  const promptTokens = response.usage?.prompt_tokens ?? 0;
-  const embeddings = response.data.map((d) => d.embedding);
   return { embeddings, promptTokens, durationMs };
 }
 

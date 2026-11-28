@@ -15,12 +15,14 @@ import {
   discoverMcpTools,
   exchangeGoogleAuthCode,
   fetchGoogleCalendarEvents,
+  fetchOpenAiModels,
   fetchPublicGoogleDocument,
   fetchTodoistWorkspaceData,
   toggleTodoistTaskApi,
   transcribeAudioWithOpenAi,
   updateTodoistTaskApi,
   validateMcpServerUrl,
+  validateOpenAiBaseUrl,
   verifyGoogleCalendarConnection,
   verifyOpenAiEcho,
 } from './server/integrations.ts';
@@ -70,11 +72,22 @@ async function startServer() {
   // Settings & Verification
   // =========================================================================
   app.post('/api/settings/openai', (req, res) => {
-    const { apiKey, openaiModel, openaiCheckModel, mcpServerUrl } = req.body as {
+    const {
+      apiKey,
+      openaiBaseUrl,
+      openaiModel,
+      openaiCheckModel,
+      mcpServerUrl,
+      mcpAuthToken,
+      clearMcpAuthToken,
+    } = req.body as {
       apiKey?: string;
+      openaiBaseUrl?: string;
       openaiModel?: string;
       openaiCheckModel?: string;
       mcpServerUrl?: string;
+      mcpAuthToken?: string;
+      clearMcpAuthToken?: boolean;
     };
     const db = store.getDb();
     try {
@@ -83,17 +96,26 @@ async function startServer() {
           ? validateMcpServerUrl(mcpServerUrl)
           : '';
       }
+      if (typeof apiKey === 'string' && apiKey.trim()) {
+        db.settings.secrets.openaiApiKeyEnc = encryptSecret(apiKey.trim());
+        db.settings.openaiVerified = false;
+        db.settings.openaiVerifyMessage = 'Токен сохранён, ожидает проверки';
+      }
+      if (typeof mcpAuthToken === 'string' && mcpAuthToken.trim()) {
+        db.settings.secrets.mcpAuthTokenEnc = encryptSecret(mcpAuthToken.trim());
+      } else if (clearMcpAuthToken) {
+        delete db.settings.secrets.mcpAuthTokenEnc;
+      }
+      if (typeof openaiBaseUrl === 'string') {
+        db.settings.openaiBaseUrl = validateOpenAiBaseUrl(openaiBaseUrl);
+      }
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : String(err),
       });
       return;
     }
-    if (typeof apiKey === 'string' && apiKey.trim()) {
-      db.settings.secrets.openaiApiKeyEnc = encryptSecret(apiKey.trim());
-      db.settings.openaiVerified = false;
-      db.settings.openaiVerifyMessage = 'Токен сохранён, ожидает проверки';
-    }
+
     if (typeof openaiModel === 'string' && openaiModel.trim()) {
       db.settings.openaiModel = openaiModel.trim();
     }
@@ -105,9 +127,9 @@ async function startServer() {
       module: 'settings',
       actionType: 'Сохранение настроек OpenAI',
       decisionSummary: db.settings.openaiMcpServerUrl
-        ? `Обновлены параметры OpenAI и MCP (${db.settings.openaiMcpServerUrl})`
-        : 'Обновлены параметры доступа OpenAI',
-      reasoningSummary: 'Токен зашифрован AES-256-GCM и сохранён исключительно на сервере.',
+        ? `Обновлены параметры OpenAI (${store.getOpenAiBaseUrl()}) и MCP (${db.settings.openaiMcpServerUrl})`
+        : `Обновлены параметры доступа OpenAI (${store.getOpenAiBaseUrl()})`,
+      reasoningSummary: 'Токены зашифрованы AES-256-GCM и сохранены исключительно на сервере.',
       toolsCalledRu: ['Сохранение настроек'],
       status: 'info',
       promptTokens: 0,
@@ -119,55 +141,95 @@ async function startServer() {
     res.json({ settings: store.getPublicSettingsStatus() });
   });
 
+  app.get('/api/settings/openai/models', async (_req, res) => {
+    try {
+      const models = await fetchOpenAiModels();
+      res.json({ models, settings: store.getPublicSettingsStatus() });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : String(err),
+        settings: store.getPublicSettingsStatus(),
+      });
+    }
+  });
+
   app.post('/api/settings/openai/verify', async (req, res) => {
-    const { apiKey, checkModel, mcpServerUrl } = req.body as {
+    const {
+      apiKey,
+      openaiBaseUrl,
+      checkModel,
+      mcpServerUrl,
+      mcpAuthToken,
+    } = req.body as {
       apiKey?: string;
+      openaiBaseUrl?: string;
       checkModel?: string;
       mcpServerUrl?: string;
+      mcpAuthToken?: string;
     };
     const db = store.getDb();
-    if (typeof apiKey === 'string' && apiKey.trim()) {
-      db.settings.secrets.openaiApiKeyEnc = encryptSecret(apiKey.trim());
-    }
-    if (typeof checkModel === 'string' && checkModel.trim()) {
-      db.settings.openaiCheckModel = checkModel.trim();
-    }
-    if (typeof mcpServerUrl === 'string') {
-      try {
+    try {
+      if (typeof apiKey === 'string' && apiKey.trim()) {
+        db.settings.secrets.openaiApiKeyEnc = encryptSecret(apiKey.trim());
+      }
+      if (typeof checkModel === 'string' && checkModel.trim()) {
+        db.settings.openaiCheckModel = checkModel.trim();
+      }
+      if (typeof mcpAuthToken === 'string' && mcpAuthToken.trim()) {
+        db.settings.secrets.mcpAuthTokenEnc = encryptSecret(mcpAuthToken.trim());
+      }
+      if (typeof mcpServerUrl === 'string') {
         db.settings.openaiMcpServerUrl = mcpServerUrl.trim()
           ? validateMcpServerUrl(mcpServerUrl)
           : '';
-      } catch (err) {
-        res.status(400).json({
-          ok: false,
-          message: err instanceof Error ? err.message : String(err),
-        });
-        return;
       }
+      if (typeof openaiBaseUrl === 'string') {
+        db.settings.openaiBaseUrl = validateOpenAiBaseUrl(openaiBaseUrl);
+      }
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return;
     }
+
     const keyToUse = store.getOpenAiKey();
     if (!keyToUse) {
       res.status(400).json({ ok: false, message: 'Введите токен OpenAI' });
       return;
     }
     const modelToVerify = db.settings.openaiCheckModel || 'gpt-6-luna';
-    const result = await verifyOpenAiEcho(keyToUse, modelToVerify);
+    const baseUrlToUse = store.getOpenAiBaseUrl();
+    const result = await verifyOpenAiEcho(keyToUse, modelToVerify, baseUrlToUse);
+
+    try {
+      await fetchOpenAiModels(keyToUse, baseUrlToUse);
+    } catch {
+      // Optional model discovery if /models is supported
+    }
 
     let mcpSuffix = '';
+    let mcpOk = true;
     if (db.settings.openaiMcpServerUrl) {
       try {
-        const mcp = await discoverMcpTools(db.settings.openaiMcpServerUrl);
+        const mcp = await discoverMcpTools(
+          db.settings.openaiMcpServerUrl,
+          store.getMcpAuthToken(),
+        );
         mcpSuffix = ` | MCP подключен (инструментов: ${mcp.tools.length})`;
       } catch (err) {
+        mcpOk = false;
         mcpSuffix = ` | Ошибка MCP: ${err instanceof Error ? err.message : String(err)}`;
       }
     }
 
-    db.settings.openaiVerified = result.ok;
+    db.settings.openaiVerified = result.ok && mcpOk;
     db.settings.openaiVerifyMessage = `${result.message}${mcpSuffix}`;
     store.saveDb();
     res.json({
       ...result,
+      ok: result.ok && mcpOk,
       message: db.settings.openaiVerifyMessage,
       settings: store.getPublicSettingsStatus(),
     });

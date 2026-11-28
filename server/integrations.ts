@@ -8,10 +8,76 @@ import {
 import { encryptSecret, store } from './storage.ts';
 
 const TODOIST_BASE = 'https://api.todoist.com/api/v1';
+export const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
+
+function assertPublicHttpUrl(rawUrl: string, label: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new Error(`Некорректный URL (${label})`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`${label} должен использовать http:// или https://`);
+  }
+  const host = parsed.hostname.toLowerCase();
+  const blockedHosts = ['169.254.169.254', 'metadata.google.internal', '0.0.0.0'];
+  if (
+    blockedHosts.includes(host) ||
+    host.startsWith('169.254.') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    host === '127.0.0.1' ||
+    host === 'localhost' ||
+    host === '::1'
+  ) {
+    throw new Error(`Укажите публичный внешний URL (${label})`);
+  }
+  return parsed;
+}
+
+export function validateOpenAiBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return DEFAULT_OPENAI_BASE_URL;
+  const parsed = assertPublicHttpUrl(trimmed, 'OpenAI Base URL');
+  return parsed.toString().replace(/\/+$/, '');
+}
+
+export function createOpenAiClient(apiKeyOverride?: string, baseUrlOverride?: string): OpenAI {
+  const apiKey = apiKeyOverride || store.getOpenAiKey();
+  const baseURL = (baseUrlOverride || store.getOpenAiBaseUrl() || DEFAULT_OPENAI_BASE_URL)
+    .trim()
+    .replace(/\/+$/, '');
+  return baseURL && baseURL !== DEFAULT_OPENAI_BASE_URL
+    ? new OpenAI({ apiKey, baseURL })
+    : new OpenAI({ apiKey });
+}
+
+export async function fetchOpenAiModels(
+  apiKeyOverride?: string,
+  baseUrlOverride?: string,
+): Promise<string[]> {
+  const apiKey = (apiKeyOverride || store.getOpenAiKey()).trim();
+  if (!apiKey) return [];
+  const client = createOpenAiClient(apiKey, baseUrlOverride);
+  const list = await client.models.list();
+  const allIds = list.data.map((m) => m.id).filter(Boolean);
+  const nonChatPattern =
+    /(embedding|whisper|transcribe|tts|speech|image|dall-e|moderation|realtime|sora|audio)/i;
+  const chatIds = allIds.filter((id) => !nonChatPattern.test(id));
+  const result = (chatIds.length > 0 ? chatIds : allIds).sort();
+  if (result.length > 0) {
+    store.getDb().settings.openaiAvailableModels = result;
+    store.saveDb();
+  }
+  return result;
+}
 
 export async function verifyOpenAiEcho(
   apiKey: string,
   modelName = 'gpt-6-luna',
+  baseUrlOverride?: string,
 ): Promise<{
   ok: boolean;
   message: string;
@@ -22,27 +88,68 @@ export async function verifyOpenAiEcho(
   costUsd: number;
 }> {
   const started = Date.now();
-  const client = new OpenAI({ apiKey });
+  const effectiveBaseUrl = (baseUrlOverride || store.getOpenAiBaseUrl()).trim();
+  const client = createOpenAiClient(apiKey, effectiveBaseUrl);
   const echoToken = `ECHO_OK_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 
   try {
-    const resp = await client.chat.completions.create({
-      model: modelName,
-      messages: [
-        {
-          role: 'system',
-          content: 'You are an echo verification endpoint. Repeat the exact user token.',
-        },
-        { role: 'user', content: echoToken },
-      ],
-      max_tokens: 32,
-      temperature: 0,
-    });
+    let reply = '';
+    let promptTokens = 0;
+    let completionTokens = 0;
+
+    try {
+      const resp = await client.chat.completions.create({
+        model: modelName,
+        messages: [
+          {
+            role: 'system',
+            content: 'You are an echo verification endpoint. Repeat the exact user token.',
+          },
+          { role: 'user', content: echoToken },
+        ],
+        max_completion_tokens: 64,
+      });
+      reply = resp.choices[0]?.message?.content?.trim() || '';
+      promptTokens = resp.usage?.prompt_tokens ?? 0;
+      completionTokens = resp.usage?.completion_tokens ?? 0;
+    } catch (firstErr) {
+      const status = (firstErr as { status?: number })?.status;
+      if (status !== 400 && status !== 404) {
+        throw firstErr;
+      }
+      try {
+        const resp = await client.chat.completions.create({
+          model: modelName,
+          messages: [
+            {
+              role: 'system',
+              content: 'You are an echo verification endpoint. Repeat the exact user token.',
+            },
+            { role: 'user', content: echoToken },
+          ],
+        });
+        reply = resp.choices[0]?.message?.content?.trim() || '';
+        promptTokens = resp.usage?.prompt_tokens ?? 0;
+        completionTokens = resp.usage?.completion_tokens ?? 0;
+      } catch (secondErr) {
+        const secondStatus = (secondErr as { status?: number })?.status;
+        if (secondStatus !== 400 && secondStatus !== 404) {
+          throw secondErr;
+        }
+        const resp = await client.responses.create({
+          model: modelName,
+          instructions: 'You are an echo verification endpoint. Repeat the exact user token.',
+          input: echoToken,
+          max_output_tokens: 64,
+        });
+        reply = (resp.output_text || '').trim();
+        promptTokens = resp.usage?.input_tokens ?? 0;
+        completionTokens = resp.usage?.output_tokens ?? 0;
+      }
+    }
+
     const durationMs = Date.now() - started;
     const durationSec = roundDurationSec(durationMs);
-    const reply = resp.choices[0]?.message?.content?.trim() || '';
-    const promptTokens = resp.usage?.prompt_tokens ?? 0;
-    const completionTokens = resp.usage?.completion_tokens ?? 0;
     const costUsd = calculateCostUsd(modelName, promptTokens, completionTokens);
     const matched = reply.includes(echoToken);
 
@@ -50,9 +157,9 @@ export async function verifyOpenAiEcho(
       module: 'settings',
       actionType: `Проверка OpenAI (${modelName})`,
       decisionSummary: matched
-        ? `Эхо-запрос к ${modelName} успешно подтвержден`
+        ? `Эхо-запрос к ${modelName} успешно подтвержден (${effectiveBaseUrl})`
         : `Ответ получен от ${modelName}: «${reply.slice(0, 60)}»`,
-      reasoningSummary: `Отправлен контрольный эхо-токен ${echoToken} на модель ${modelName}.`,
+      reasoningSummary: `Отправлен контрольный эхо-токен ${echoToken} на модель ${modelName} (${effectiveBaseUrl}).`,
       toolsCalledRu: ['Проверка доступа OpenAI'],
       status: 'success',
       model: modelName,
@@ -81,7 +188,7 @@ export async function verifyOpenAiEcho(
       module: 'settings',
       actionType: `Проверка OpenAI (${modelName})`,
       decisionSummary: `Ошибка проверки модели ${modelName}`,
-      reasoningSummary: errMsg,
+      reasoningSummary: `${errMsg} (Base URL: ${effectiveBaseUrl})`,
       toolsCalledRu: ['Проверка доступа OpenAI'],
       status: 'error',
       model: modelName,
@@ -119,21 +226,37 @@ export async function transcribeAudioWithOpenAi(
     );
   }
   const started = Date.now();
-  const client = new OpenAI({ apiKey });
+  const client = createOpenAiClient(apiKey);
   const file = await toFile(buffer, fileName || 'audio.webm', {
     type: mimeType || 'audio/webm',
   });
 
-  const resp = await client.audio.transcriptions.create({
-    file,
-    model: 'whisper-1',
-    response_format: 'verbose_json',
-  });
+  let resp: { text?: string; duration?: number };
+  let usedModel = 'whisper-1';
+  try {
+    resp = (await client.audio.transcriptions.create({
+      file,
+      model: 'whisper-1',
+      response_format: 'verbose_json',
+    })) as unknown as { text?: string; duration?: number };
+  } catch (firstErr) {
+    const status = (firstErr as { status?: number })?.status;
+    if (status !== 400 && status !== 404) {
+      throw firstErr;
+    }
+    const retryFile = await toFile(buffer, fileName || 'audio.wav', {
+      type: mimeType || 'audio/wav',
+    });
+    usedModel = 'gpt-transcribe';
+    resp = (await client.audio.transcriptions.create({
+      file: retryFile,
+      model: 'gpt-transcribe',
+      response_format: 'json',
+    })) as unknown as { text?: string; duration?: number };
+  }
 
   const durationSec = roundDurationSec(Date.now() - started);
-  const audioDurationSec = Number(
-    (resp as unknown as { duration?: number }).duration ?? 15,
-  );
+  const audioDurationSec = Number(resp.duration ?? 15);
   const costUsd = calculateWhisperCostUsd(audioDurationSec);
   const text = (resp.text || '').trim();
 
@@ -141,10 +264,10 @@ export async function transcribeAudioWithOpenAi(
     module: 'meetings',
     actionType: 'Серверная транскрибация аудио/видео',
     decisionSummary: `Расшифрован файл «${fileName}» (${text.length} симв.)`,
-    reasoningSummary: `Выполнена серверная расшифровка через OpenAI Whisper (длительность записи ~${Math.round(audioDurationSec)} с).`,
-    toolsCalledRu: ['Транскрибация речи (OpenAI Whisper)'],
+    reasoningSummary: `Выполнена серверная расшифровка через ${usedModel} (длительность записи ~${Math.round(audioDurationSec)} с).`,
+    toolsCalledRu: ['Транскрибация речи (STT)'],
     status: 'success',
-    model: 'whisper-1',
+    model: usedModel,
     promptTokens: 0,
     completionTokens: 0,
     totalTokens: 0,
@@ -815,29 +938,7 @@ export interface McpToolDefinition {
 export function validateMcpServerUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new Error('Некорректный URL MCP-сервера');
-  }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('MCP-сервер должен использовать http:// или https://');
-  }
-  const host = parsed.hostname.toLowerCase();
-  const blockedHosts = ['169.254.169.254', 'metadata.google.internal', '0.0.0.0'];
-  if (
-    blockedHosts.includes(host) ||
-    host.startsWith('169.254.') ||
-    host.startsWith('10.') ||
-    host.startsWith('192.168.') ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-    host === '127.0.0.1' ||
-    host === 'localhost' ||
-    host === '::1'
-  ) {
-    throw new Error('Укажите публичный URL внешнего MCP-сервера');
-  }
+  const parsed = assertPublicHttpUrl(trimmed, 'MCP-сервер');
   return parsed.toString();
 }
 
@@ -846,24 +947,34 @@ async function mcpJsonRpcRequest(
   method: string,
   params: Record<string, unknown>,
   sessionId?: string,
+  bearerToken?: string,
+  isNotification = false,
 ): Promise<{ result: unknown; sessionId?: string }> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/event-stream',
   };
+  const authToken = (bearerToken ?? store.getMcpAuthToken()).trim();
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
   if (sessionId) {
     headers['mcp-session-id'] = sessionId;
+  }
+
+  const rpcPayload: Record<string, unknown> = {
+    jsonrpc: '2.0',
+    method,
+    params,
+  };
+  if (!isNotification) {
+    rpcPayload.id = Date.now();
   }
 
   const res = await fetch(mcpUrl, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: Date.now(),
-      method,
-      params,
-    }),
+    body: JSON.stringify(rpcPayload),
   });
 
   if (!res.ok) {
@@ -872,8 +983,15 @@ async function mcpJsonRpcRequest(
   }
 
   const nextSession = res.headers.get('mcp-session-id') || sessionId;
+  if (isNotification || res.status === 202 || res.status === 204) {
+    return { result: {}, sessionId: nextSession };
+  }
+
   const contentType = res.headers.get('content-type') || '';
   const rawBody = await res.text();
+  if (!rawBody.trim()) {
+    return { result: {}, sessionId: nextSession };
+  }
 
   if (contentType.includes('text/event-stream')) {
     const dataLines = rawBody
@@ -910,26 +1028,50 @@ async function mcpJsonRpcRequest(
   return { result: parsed.result, sessionId: nextSession };
 }
 
-export async function discoverMcpTools(mcpUrl: string): Promise<{
+export async function discoverMcpTools(
+  mcpUrl: string,
+  bearerToken?: string,
+): Promise<{
   tools: McpToolDefinition[];
   sessionId?: string;
 }> {
   const safeUrl = validateMcpServerUrl(mcpUrl);
   if (!safeUrl) return { tools: [] };
 
+  const token = (bearerToken ?? store.getMcpAuthToken()).trim();
   let sessionId: string | undefined;
+  let initialized = false;
   try {
-    const init = await mcpJsonRpcRequest(safeUrl, 'initialize', {
-      protocolVersion: '2024-11-05',
-      capabilities: {},
-      clientInfo: { name: 'FocusDesk', version: '1.0.0' },
-    });
+    const init = await mcpJsonRpcRequest(
+      safeUrl,
+      'initialize',
+      {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: { name: 'FocusDesk', version: '1.0.0' },
+      },
+      undefined,
+      token,
+    );
     sessionId = init.sessionId;
-  } catch {
+    initialized = true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('(401)') || msg.includes('(403)')) {
+      throw err;
+    }
     // Some stateless HTTP MCP endpoints accept tools/list directly without initialize
   }
 
-  const listRes = await mcpJsonRpcRequest(safeUrl, 'tools/list', {}, sessionId);
+  if (initialized) {
+    try {
+      await mcpJsonRpcRequest(safeUrl, 'notifications/initialized', {}, sessionId, token, true);
+    } catch {
+      // Optional notification on some gateways
+    }
+  }
+
+  const listRes = await mcpJsonRpcRequest(safeUrl, 'tools/list', {}, sessionId, token);
   const payload = listRes.result as { tools?: McpToolDefinition[] };
   return {
     tools: Array.isArray(payload?.tools) ? payload.tools : [],
@@ -942,13 +1084,16 @@ export async function invokeMcpTool(
   toolName: string,
   args: Record<string, unknown>,
   sessionId?: string,
+  bearerToken?: string,
 ): Promise<unknown> {
   const safeUrl = validateMcpServerUrl(mcpUrl);
+  const token = (bearerToken ?? store.getMcpAuthToken()).trim();
   const res = await mcpJsonRpcRequest(
     safeUrl,
     'tools/call',
     { name: toolName, arguments: args },
     sessionId,
+    token,
   );
   return res.result;
 }

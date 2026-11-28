@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import OpenAI from 'openai';
 import type {
   ChatCompletionMessageParam,
   ChatCompletionTool,
@@ -16,6 +15,7 @@ import type {
 } from '../src/types.ts';
 import {
   createGoogleCalendarEventApi,
+  createOpenAiClient,
   createTodoistTaskApi,
   discoverMcpTools,
   fetchGoogleCalendarEvents,
@@ -412,7 +412,7 @@ export async function runAgentTurn(params: {
     return { assistantMessage: noKeyMsg, mutatedState: false };
   }
 
-  const client = new OpenAI({ apiKey });
+  const client = createOpenAiClient(apiKey);
   const history = (db.messages[params.chat.id] || []).slice(-14);
 
   const contextHintMap: Record<string, string> = {
@@ -506,15 +506,525 @@ export async function runAgentTurn(params: {
     }
   }
 
+  const executeToolAction = async (
+    fnName: string,
+    args: Record<string, unknown>,
+  ): Promise<{ toolResult: unknown; labelRu: string }> => {
+    const mcpEntry = mcpToolMap.get(fnName);
+    const labelRu = mcpEntry
+      ? `Внешний MCP-инструмент (${mcpEntry.rawName})`
+      : TOOL_LABELS_RU[fnName] || fnName;
+    if (!toolsCalledRu.includes(labelRu)) toolsCalledRu.push(labelRu);
+
+    const tStart = Date.now();
+    let toolResult: unknown;
+
+    try {
+      switch (fnName) {
+        case 'search_knowledge_base': {
+          const query = String(args.query || '');
+          const topK = Number(args.top_k || 5);
+          const filter = args.source_filter as
+            | 'document'
+            | 'meeting'
+            | 'calendar'
+            | undefined;
+          const { hits } = await searchRagChunks(query, topK, filter);
+          toolResult = { hits };
+          break;
+        }
+        case 'list_todoist_tasks': {
+          const data = await fetchTodoistWorkspaceData();
+          toolResult = { projects: data.projects, tasks: data.tasks };
+          break;
+        }
+        case 'create_todoist_task': {
+          const task = await createTodoistTaskApi({
+            content: String(args.content),
+            description: args.description ? String(args.description) : undefined,
+            project_id: args.project_id ? String(args.project_id) : undefined,
+            priority: args.priority ? (Number(args.priority) as 1 | 2 | 3 | 4) : undefined,
+            due_date: args.due_date ? String(args.due_date) : undefined,
+          });
+          mutatedState = true;
+          toolResult = { task };
+          break;
+        }
+        case 'complete_todoist_task': {
+          await toggleTodoistTaskApi(String(args.task_id), true);
+          mutatedState = true;
+          toolResult = { ok: true };
+          break;
+        }
+        case 'list_suggested_tasks': {
+          toolResult = { tasks: db.suggestedTasks };
+          break;
+        }
+        case 'manage_suggested_tasks': {
+          const targetKey = String(args.suggested_task_id || '').toLowerCase();
+          const action = String(args.action || 'create');
+          const match =
+            db.suggestedTasks.find((t) => t.id.toLowerCase() === targetKey) ||
+            db.suggestedTasks.find((t) => t.title.toLowerCase().includes(targetKey));
+          if (!match) {
+            toolResult = { error: 'Предложенная задача не найдена' };
+            break;
+          }
+          if (action === 'dismiss') {
+            match.status = 'dismissed';
+            store.saveDb();
+            mutatedState = true;
+            toolResult = { message: `Предложение «${match.title}» отклонено` };
+          } else {
+            let createdId: string | undefined;
+            if (store.getTodoistToken()) {
+              const created = await createTodoistTaskApi({
+                content: match.title,
+                description: match.description,
+                project_id: args.project_id ? String(args.project_id) : undefined,
+                priority: match.priority,
+                due_date: match.dueDate,
+              });
+              createdId = created.id;
+            } else {
+              throw new Error(
+                'Токен Todoist не настроен. Подключите Todoist в Настройках для создания задачи.',
+              );
+            }
+            match.status = 'created';
+            match.createdTaskId = createdId;
+            store.saveDb();
+            mutatedState = true;
+            toolResult = {
+              message: `Задача «${match.title}» создана в Todoist`,
+              createdTaskId: createdId,
+            };
+          }
+          break;
+        }
+        case 'list_calendar_events': {
+          const events = await fetchGoogleCalendarEvents(
+            String(args.time_min),
+            String(args.time_max),
+          );
+          toolResult = { events };
+          break;
+        }
+        case 'create_calendar_event': {
+          const event = await createGoogleCalendarEventApi({
+            summary: String(args.summary),
+            description: args.description ? String(args.description) : undefined,
+            location: args.location ? String(args.location) : undefined,
+            start: String(args.start),
+            end: String(args.end),
+            colorId: args.color_id ? String(args.color_id) : undefined,
+          });
+          mutatedState = true;
+          toolResult = { event };
+          break;
+        }
+        case 'list_documents': {
+          toolResult = {
+            documents: db.documents.map((d) => ({
+              id: d.id,
+              title: d.title,
+              sourceType: d.sourceType,
+              sourceUrl: d.sourceUrl,
+              chunkCount: d.chunkCount,
+              updatedAt: d.updatedAt,
+            })),
+          };
+          break;
+        }
+        case 'create_document': {
+          const title = String(args.title || 'Новый документ');
+          const content = String(args.content || '');
+          const docType = args.doc_type === 'rich' ? 'rich' : 'text';
+          const newDoc: DocumentItem = {
+            id: `doc-${crypto.randomUUID().slice(0, 8)}`,
+            title,
+            sourceType: docType,
+            mimeType: docType === 'rich' ? 'text/html' : 'text/plain',
+            content,
+            richHtml:
+              docType === 'rich'
+                ? `<p>${content.replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br/>')}</p>`
+                : undefined,
+            chunkCount: 0,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+          const { chunkCount } = await indexContentIntoRag({
+            sourceType: 'document',
+            sourceId: newDoc.id,
+            sourceTitle: newDoc.title,
+            text: `${newDoc.title}\n${newDoc.content}`,
+          });
+          newDoc.chunkCount = chunkCount;
+          db.documents.unshift(newDoc);
+          store.saveDb();
+          mutatedState = true;
+          toolResult = { document: { id: newDoc.id, title: newDoc.title, chunkCount } };
+          break;
+        }
+        case 'fetch_google_link_realtime': {
+          let targetUrl = args.url ? String(args.url) : '';
+          const existingDoc = args.document_id
+            ? db.documents.find((d) => d.id === String(args.document_id))
+            : undefined;
+          if (!targetUrl && existingDoc?.sourceUrl) {
+            targetUrl = existingDoc.sourceUrl;
+          }
+          if (!targetUrl) {
+            throw new Error('Не указана ссылка на Google Документ');
+          }
+          const fresh = await fetchPublicGoogleDocument(targetUrl);
+          if (existingDoc) {
+            existingDoc.title = fresh.title;
+            existingDoc.content = fresh.content;
+            existingDoc.lastSyncedAt = new Date().toISOString();
+            existingDoc.updatedAt = new Date().toISOString();
+            const { chunkCount } = await indexContentIntoRag({
+              sourceType: 'document',
+              sourceId: existingDoc.id,
+              sourceTitle: existingDoc.title,
+              text: `${existingDoc.title}\n${existingDoc.content}`,
+            });
+            existingDoc.chunkCount = chunkCount;
+            store.saveDb();
+            mutatedState = true;
+          }
+          toolResult = {
+            title: fresh.title,
+            kind: fresh.kind,
+            contentPreview: fresh.content.slice(0, 4000),
+          };
+          break;
+        }
+        case 'list_meetings': {
+          toolResult = {
+            meetings: db.meetings.map((m) => ({
+              id: m.id,
+              title: m.title,
+              startedAt: m.startedAt,
+              durationLabel: m.durationLabel,
+              summary: m.summary,
+              keyDecisions: m.keyDecisions,
+            })),
+          };
+          break;
+        }
+        case 'propose_interactive_form': {
+          formSpec = {
+            formId: `form-${crypto.randomUUID().slice(0, 8)}`,
+            title: String(args.title || 'Подтвердите действие'),
+            description: args.description ? String(args.description) : undefined,
+            actionType: String(args.action_type || 'custom_confirm'),
+            submitLabel: String(args.submit_label || 'Подтвердить'),
+            cancelLabel: args.cancel_label ? String(args.cancel_label) : 'Отмена',
+            fields: Array.isArray(args.fields)
+              ? (args.fields as InteractiveFormSpec['fields'])
+              : [],
+          };
+          toolResult = { ok: true, formId: formSpec.formId };
+          break;
+        }
+        case 'publish_workspace_artifact': {
+          const art: WorkspaceArtifact = {
+            id: `art-${crypto.randomUUID().slice(0, 8)}`,
+            type: (args.type as WorkspaceArtifact['type']) || 'summary',
+            title: String(args.title || 'Материалы'),
+            subtitle: args.subtitle ? String(args.subtitle) : undefined,
+            columns: Array.isArray(args.columns) ? (args.columns as string[]) : undefined,
+            rows: Array.isArray(args.rows) ? (args.rows as string[][]) : undefined,
+            items: Array.isArray(args.items)
+              ? (args.items as WorkspaceArtifact['items'])
+              : undefined,
+            content: args.content ? String(args.content) : undefined,
+            links: Array.isArray(args.links)
+              ? (args.links as WorkspaceArtifact['links'])
+              : undefined,
+            createdAt: new Date().toISOString(),
+          };
+          artifacts.push(art);
+          toolResult = { ok: true, artifactId: art.id };
+          break;
+        }
+        default: {
+          if (mcpEntry && mcpServerUrl) {
+            toolResult = await invokeMcpTool(
+              mcpServerUrl,
+              mcpEntry.rawName,
+              args,
+              mcpEntry.sessionId,
+            );
+          } else {
+            toolResult = { error: `Неизвестный инструмент: ${fnName}` };
+          }
+        }
+      }
+    } catch (err) {
+      toolResult = { error: err instanceof Error ? err.message : String(err) };
+    }
+
+    const tDur = Date.now() - tStart;
+    reasoningSteps.push({
+      id: `rs-${crypto.randomUUID().slice(0, 6)}`,
+      stepTitle: labelRu,
+      toolNameRu: labelRu,
+      thought: `Выполняю «${labelRu}» для обработки запроса пользователя.`,
+      outcome: summarizeToolOutcomeRu(fnName, toolResult),
+      durationMs: tDur,
+    });
+
+    return { toolResult, labelRu };
+  };
+
+  const runViaResponsesApi = async () => {
+    const mcpNames = Array.from(mcpToolMap.values()).map((m) => m.rawName);
+    const compactTools: Array<{
+      type: 'function';
+      name: string;
+      description: string;
+      parameters: Record<string, unknown>;
+      strict: boolean;
+    }> = [
+      {
+        type: 'function',
+        name: 'workspace_data',
+        description:
+          'Поиск по RAG (search_rag), список/создание документов (list_documents, create_document), чтение Google-ссылки (fetch_google_link), совещания (list_meetings).',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['search_rag', 'list_documents', 'create_document', 'fetch_google_link', 'list_meetings'],
+            },
+            query: { type: 'string' },
+            title: { type: 'string' },
+            content: { type: 'string' },
+            doc_type: { type: 'string', enum: ['text', 'rich'] },
+            url: { type: 'string' },
+            document_id: { type: 'string' },
+          },
+          required: ['action'],
+          additionalProperties: false,
+        },
+        strict: false,
+      },
+      {
+        type: 'function',
+        name: 'productivity_actions',
+        description:
+          'Задачи Todoist (list_tasks, create_task, complete_task), предложенные со встреч (list_suggested, manage_suggested) и Google Календарь (list_calendar, create_calendar).',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: [
+                'list_tasks',
+                'create_task',
+                'complete_task',
+                'list_suggested',
+                'manage_suggested',
+                'list_calendar',
+                'create_calendar',
+              ],
+            },
+            id: { type: 'string' },
+            decision: { type: 'string', enum: ['create', 'dismiss'] },
+            title: { type: 'string' },
+            description: { type: 'string' },
+            due_date: { type: 'string' },
+            start: { type: 'string' },
+            end: { type: 'string' },
+            time_min: { type: 'string' },
+            time_max: { type: 'string' },
+            priority: { type: 'number' },
+          },
+          required: ['action'],
+          additionalProperties: false,
+        },
+        strict: false,
+      },
+      {
+        type: 'function',
+        name: 'ui_interaction',
+        description:
+          'Вывести интерактивную форму подтверждения в чат (mode=form) или таблицу/список/сводку в рабочую область справа (mode=artifact). Передай параметры JSON-строкой в payload_json.',
+        parameters: {
+          type: 'object',
+          properties: {
+            mode: { type: 'string', enum: ['form', 'artifact'] },
+            payload_json: { type: 'string' },
+          },
+          required: ['mode', 'payload_json'],
+          additionalProperties: false,
+        },
+        strict: false,
+      },
+    ];
+
+    if (mcpNames.length > 0) {
+      compactTools.push({
+        type: 'function',
+        name: 'external_mcp',
+        description: `Вызов внешнего MCP-инструмента. Доступны: ${mcpNames.join(', ')}.`,
+        parameters: {
+          type: 'object',
+          properties: {
+            tool_name: { type: 'string' },
+            arguments_json: { type: 'string' },
+          },
+          required: ['tool_name'],
+          additionalProperties: false,
+        },
+        strict: false,
+      });
+    }
+
+    const inputItems: Array<Record<string, unknown>> = [
+      ...history.slice(-6).map((m) => ({
+        role: m.role,
+        content: m.content.slice(0, 1200),
+      })),
+      { role: 'user', content: params.userText.slice(0, 3000) },
+    ];
+
+    for (let iter = 0; iter < 5; iter++) {
+      const resp = await client.responses.create({
+        model,
+        instructions: systemPrompt.slice(0, 1800),
+        input: inputItems as unknown as Parameters<typeof client.responses.create>[0]['input'],
+        tools: compactTools as unknown as Parameters<typeof client.responses.create>[0]['tools'],
+        tool_choice: 'auto',
+        max_output_tokens: 1024,
+      });
+
+      totalPromptTokens += resp.usage?.input_tokens ?? 0;
+      totalCompletionTokens += resp.usage?.output_tokens ?? 0;
+
+      const outputs = (resp.output || []) as Array<{
+        type: string;
+        call_id?: string;
+        name?: string;
+        arguments?: string;
+      }>;
+      const fnCalls = outputs.filter((o) => o.type === 'function_call');
+
+      if (fnCalls.length === 0) {
+        finalReplyText = (resp.output_text || '').trim();
+        break;
+      }
+
+      for (const fc of fnCalls) {
+        const callId = fc.call_id || `call_${crypto.randomUUID().slice(0, 6)}`;
+        let rawArgs: Record<string, unknown> = {};
+        try {
+          rawArgs = fc.arguments ? JSON.parse(fc.arguments) : {};
+        } catch {
+          rawArgs = {};
+        }
+
+        inputItems.push({
+          type: 'function_call',
+          call_id: callId,
+          name: fc.name,
+          arguments: fc.arguments || '{}',
+        });
+
+        let mappedFn = '';
+        let mappedArgs: Record<string, unknown> = rawArgs;
+        if (fc.name === 'workspace_data') {
+          const act = String(rawArgs.action || '');
+          const map: Record<string, string> = {
+            search_rag: 'search_knowledge_base',
+            list_documents: 'list_documents',
+            create_document: 'create_document',
+            fetch_google_link: 'fetch_google_link_realtime',
+            list_meetings: 'list_meetings',
+          };
+          mappedFn = map[act] || 'search_knowledge_base';
+        } else if (fc.name === 'productivity_actions') {
+          const act = String(rawArgs.action || '');
+          const map: Record<string, string> = {
+            list_tasks: 'list_todoist_tasks',
+            create_task: 'create_todoist_task',
+            complete_task: 'complete_todoist_task',
+            list_suggested: 'list_suggested_tasks',
+            manage_suggested: 'manage_suggested_tasks',
+            list_calendar: 'list_calendar_events',
+            create_calendar: 'create_calendar_event',
+          };
+          mappedFn = map[act] || 'list_todoist_tasks';
+          mappedArgs = {
+            ...rawArgs,
+            content: rawArgs.title,
+            task_id: rawArgs.id,
+            suggested_task_id: rawArgs.id,
+            action: rawArgs.decision || 'create',
+            summary: rawArgs.title,
+          };
+        } else if (fc.name === 'ui_interaction') {
+          mappedFn =
+            rawArgs.mode === 'form'
+              ? 'propose_interactive_form'
+              : 'publish_workspace_artifact';
+          try {
+            mappedArgs = rawArgs.payload_json
+              ? JSON.parse(String(rawArgs.payload_json))
+              : {};
+          } catch {
+            mappedArgs = {};
+          }
+        } else if (fc.name === 'external_mcp') {
+          const requestedName = String(rawArgs.tool_name || '');
+          const matchedKey = Array.from(mcpToolMap.entries()).find(
+            ([, v]) => v.rawName === requestedName,
+          )?.[0];
+          mappedFn = matchedKey || `mcp__${requestedName}`;
+          try {
+            mappedArgs = rawArgs.arguments_json
+              ? JSON.parse(String(rawArgs.arguments_json))
+              : {};
+          } catch {
+            mappedArgs = {};
+          }
+        }
+
+        const { toolResult } = await executeToolAction(mappedFn, mappedArgs);
+        const serialized = JSON.stringify(toolResult).slice(0, 3200);
+        inputItems.push({
+          type: 'function_call_output',
+          call_id: callId,
+          output: serialized,
+        });
+      }
+    }
+  };
+
+  let usedResponsesFallback = false;
   const maxIterations = 6;
   for (let iter = 0; iter < maxIterations; iter++) {
-    const resp = await client.chat.completions.create({
-      model,
-      messages: openAiMessages,
-      tools: activeTools,
-      tool_choice: 'auto',
-      temperature: 0.3,
-    });
+    let resp;
+    try {
+      resp = await client.chat.completions.create({
+        model,
+        messages: openAiMessages,
+        tools: activeTools,
+        tool_choice: 'auto',
+      });
+    } catch (chatErr) {
+      const status = (chatErr as { status?: number })?.status;
+      if (iter === 0 && (status === 400 || status === 404)) {
+        usedResponsesFallback = true;
+        await runViaResponsesApi();
+        break;
+      }
+      throw chatErr;
+    }
 
     totalPromptTokens += resp.usage?.prompt_tokens ?? 0;
     totalCompletionTokens += resp.usage?.completion_tokens ?? 0;
@@ -532,281 +1042,13 @@ export async function runAgentTurn(params: {
 
       for (const tc of msg.tool_calls) {
         if (tc.type !== 'function') continue;
-        const fnName = tc.function.name;
-        const mcpEntry = mcpToolMap.get(fnName);
-        const labelRu = mcpEntry
-          ? `Внешний MCP-инструмент (${mcpEntry.rawName})`
-          : TOOL_LABELS_RU[fnName] || fnName;
-        if (!toolsCalledRu.includes(labelRu)) toolsCalledRu.push(labelRu);
-
         let args: Record<string, unknown> = {};
         try {
           args = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
         } catch {
           args = {};
         }
-
-        const tStart = Date.now();
-        let toolResult: unknown;
-
-        try {
-          switch (fnName) {
-            case 'search_knowledge_base': {
-              const query = String(args.query || '');
-              const topK = Number(args.top_k || 5);
-              const filter = args.source_filter as
-                | 'document'
-                | 'meeting'
-                | 'calendar'
-                | undefined;
-              const { hits } = await searchRagChunks(query, topK, filter);
-              toolResult = { hits };
-              break;
-            }
-            case 'list_todoist_tasks': {
-              const data = await fetchTodoistWorkspaceData();
-              toolResult = { projects: data.projects, tasks: data.tasks };
-              break;
-            }
-            case 'create_todoist_task': {
-              const task = await createTodoistTaskApi({
-                content: String(args.content),
-                description: args.description ? String(args.description) : undefined,
-                project_id: args.project_id ? String(args.project_id) : undefined,
-                priority: args.priority ? (Number(args.priority) as 1 | 2 | 3 | 4) : undefined,
-                due_date: args.due_date ? String(args.due_date) : undefined,
-              });
-              mutatedState = true;
-              toolResult = { task };
-              break;
-            }
-            case 'complete_todoist_task': {
-              await toggleTodoistTaskApi(String(args.task_id), true);
-              mutatedState = true;
-              toolResult = { ok: true };
-              break;
-            }
-            case 'list_suggested_tasks': {
-              toolResult = { tasks: db.suggestedTasks };
-              break;
-            }
-            case 'manage_suggested_tasks': {
-              const targetKey = String(args.suggested_task_id || '').toLowerCase();
-              const action = String(args.action || 'create');
-              const match =
-                db.suggestedTasks.find((t) => t.id.toLowerCase() === targetKey) ||
-                db.suggestedTasks.find((t) => t.title.toLowerCase().includes(targetKey));
-              if (!match) {
-                toolResult = { error: 'Предложенная задача не найдена' };
-                break;
-              }
-              if (action === 'dismiss') {
-                match.status = 'dismissed';
-                store.saveDb();
-                mutatedState = true;
-                toolResult = { message: `Предложение «${match.title}» отклонено` };
-              } else {
-                let createdId: string | undefined;
-                if (store.getTodoistToken()) {
-                  const created = await createTodoistTaskApi({
-                    content: match.title,
-                    description: match.description,
-                    project_id: args.project_id ? String(args.project_id) : undefined,
-                    priority: match.priority,
-                    due_date: match.dueDate,
-                  });
-                  createdId = created.id;
-                } else {
-                  throw new Error(
-                    'Токен Todoist не настроен. Подключите Todoist в Настройках для создания задачи.',
-                  );
-                }
-                match.status = 'created';
-                match.createdTaskId = createdId;
-                store.saveDb();
-                mutatedState = true;
-                toolResult = {
-                  message: `Задача «${match.title}» создана в Todoist`,
-                  createdTaskId: createdId,
-                };
-              }
-              break;
-            }
-            case 'list_calendar_events': {
-              const events = await fetchGoogleCalendarEvents(
-                String(args.time_min),
-                String(args.time_max),
-              );
-              toolResult = { events };
-              break;
-            }
-            case 'create_calendar_event': {
-              const event = await createGoogleCalendarEventApi({
-                summary: String(args.summary),
-                description: args.description ? String(args.description) : undefined,
-                location: args.location ? String(args.location) : undefined,
-                start: String(args.start),
-                end: String(args.end),
-                colorId: args.color_id ? String(args.color_id) : undefined,
-              });
-              mutatedState = true;
-              toolResult = { event };
-              break;
-            }
-            case 'list_documents': {
-              toolResult = {
-                documents: db.documents.map((d) => ({
-                  id: d.id,
-                  title: d.title,
-                  sourceType: d.sourceType,
-                  sourceUrl: d.sourceUrl,
-                  chunkCount: d.chunkCount,
-                  updatedAt: d.updatedAt,
-                })),
-              };
-              break;
-            }
-            case 'create_document': {
-              const title = String(args.title || 'Новый документ');
-              const content = String(args.content || '');
-              const docType = args.doc_type === 'rich' ? 'rich' : 'text';
-              const newDoc: DocumentItem = {
-                id: `doc-${crypto.randomUUID().slice(0, 8)}`,
-                title,
-                sourceType: docType,
-                mimeType: docType === 'rich' ? 'text/html' : 'text/plain',
-                content,
-                richHtml:
-                  docType === 'rich'
-                    ? `<p>${content.replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br/>')}</p>`
-                    : undefined,
-                chunkCount: 0,
-                createdAt: new Date().toISOString(),
-                updatedAt: new Date().toISOString(),
-              };
-              const { chunkCount } = await indexContentIntoRag({
-                sourceType: 'document',
-                sourceId: newDoc.id,
-                sourceTitle: newDoc.title,
-                text: `${newDoc.title}\n${newDoc.content}`,
-              });
-              newDoc.chunkCount = chunkCount;
-              db.documents.unshift(newDoc);
-              store.saveDb();
-              mutatedState = true;
-              toolResult = { document: { id: newDoc.id, title: newDoc.title, chunkCount } };
-              break;
-            }
-            case 'fetch_google_link_realtime': {
-              let targetUrl = args.url ? String(args.url) : '';
-              const existingDoc = args.document_id
-                ? db.documents.find((d) => d.id === String(args.document_id))
-                : undefined;
-              if (!targetUrl && existingDoc?.sourceUrl) {
-                targetUrl = existingDoc.sourceUrl;
-              }
-              if (!targetUrl) {
-                throw new Error('Не указана ссылка на Google Документ');
-              }
-              const fresh = await fetchPublicGoogleDocument(targetUrl);
-              if (existingDoc) {
-                existingDoc.title = fresh.title;
-                existingDoc.content = fresh.content;
-                existingDoc.lastSyncedAt = new Date().toISOString();
-                existingDoc.updatedAt = new Date().toISOString();
-                const { chunkCount } = await indexContentIntoRag({
-                  sourceType: 'document',
-                  sourceId: existingDoc.id,
-                  sourceTitle: existingDoc.title,
-                  text: `${existingDoc.title}\n${existingDoc.content}`,
-                });
-                existingDoc.chunkCount = chunkCount;
-                store.saveDb();
-                mutatedState = true;
-              }
-              toolResult = {
-                title: fresh.title,
-                kind: fresh.kind,
-                contentPreview: fresh.content.slice(0, 6000),
-              };
-              break;
-            }
-            case 'list_meetings': {
-              toolResult = {
-                meetings: db.meetings.map((m) => ({
-                  id: m.id,
-                  title: m.title,
-                  startedAt: m.startedAt,
-                  durationLabel: m.durationLabel,
-                  summary: m.summary,
-                  keyDecisions: m.keyDecisions,
-                })),
-              };
-              break;
-            }
-            case 'propose_interactive_form': {
-              formSpec = {
-                formId: `form-${crypto.randomUUID().slice(0, 8)}`,
-                title: String(args.title || 'Подтвердите действие'),
-                description: args.description ? String(args.description) : undefined,
-                actionType: String(args.action_type || 'custom_confirm'),
-                submitLabel: String(args.submit_label || 'Подтвердить'),
-                cancelLabel: args.cancel_label ? String(args.cancel_label) : 'Отмена',
-                fields: Array.isArray(args.fields)
-                  ? (args.fields as InteractiveFormSpec['fields'])
-                  : [],
-              };
-              toolResult = { ok: true, formId: formSpec.formId };
-              break;
-            }
-            case 'publish_workspace_artifact': {
-              const art: WorkspaceArtifact = {
-                id: `art-${crypto.randomUUID().slice(0, 8)}`,
-                type: (args.type as WorkspaceArtifact['type']) || 'summary',
-                title: String(args.title || 'Материалы'),
-                subtitle: args.subtitle ? String(args.subtitle) : undefined,
-                columns: Array.isArray(args.columns) ? (args.columns as string[]) : undefined,
-                rows: Array.isArray(args.rows) ? (args.rows as string[][]) : undefined,
-                items: Array.isArray(args.items)
-                  ? (args.items as WorkspaceArtifact['items'])
-                  : undefined,
-                content: args.content ? String(args.content) : undefined,
-                links: Array.isArray(args.links)
-                  ? (args.links as WorkspaceArtifact['links'])
-                  : undefined,
-                createdAt: new Date().toISOString(),
-              };
-              artifacts.push(art);
-              toolResult = { ok: true, artifactId: art.id };
-              break;
-            }
-            default: {
-              if (mcpEntry && mcpServerUrl) {
-                toolResult = await invokeMcpTool(
-                  mcpServerUrl,
-                  mcpEntry.rawName,
-                  args,
-                  mcpEntry.sessionId,
-                );
-              } else {
-                toolResult = { error: `Неизвестный инструмент: ${fnName}` };
-              }
-            }
-          }
-        } catch (err) {
-          toolResult = { error: err instanceof Error ? err.message : String(err) };
-        }
-
-        const tDur = Date.now() - tStart;
-        reasoningSteps.push({
-          id: `rs-${crypto.randomUUID().slice(0, 6)}`,
-          stepTitle: labelRu,
-          toolNameRu: labelRu,
-          thought: `Выполняю «${labelRu}» для обработки запроса пользователя.`,
-          outcome: summarizeToolOutcomeRu(fnName, toolResult),
-          durationMs: tDur,
-        });
-
+        const { toolResult } = await executeToolAction(tc.function.name, args);
         openAiMessages.push({
           role: 'tool',
           tool_call_id: tc.id,
@@ -828,22 +1070,36 @@ export async function runAgentTurn(params: {
   let updatedTitle: string | undefined;
   if (params.chat.kind === 'general' && !params.chat.autoTitled) {
     try {
-      const titleResp = await client.chat.completions.create({
-        model,
-        messages: [
-          {
-            role: 'system',
-            content:
-              'Сформулируй короткое название темы чата (2–5 слов, без кавычек и точек в конце) на языке запроса.',
-          },
-          { role: 'user', content: params.userText },
-        ],
-        max_tokens: 24,
-        temperature: 0.2,
-      });
-      totalPromptTokens += titleResp.usage?.prompt_tokens ?? 0;
-      totalCompletionTokens += titleResp.usage?.completion_tokens ?? 0;
-      const candidate = titleResp.choices[0]?.message?.content?.trim().replace(/["«»\.]+$/g, '');
+      let candidate = '';
+      if (usedResponsesFallback) {
+        const titleResp = await client.responses.create({
+          model,
+          instructions:
+            'Сформулируй короткое название темы чата (2–5 слов, без кавычек и точек в конце) на языке запроса.',
+          input: params.userText.slice(0, 500),
+          max_output_tokens: 48,
+        });
+        totalPromptTokens += titleResp.usage?.input_tokens ?? 0;
+        totalCompletionTokens += titleResp.usage?.output_tokens ?? 0;
+        candidate = (titleResp.output_text || '').trim().replace(/["«»\.]+$/g, '');
+      } else {
+        const titleResp = await client.chat.completions.create({
+          model,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Сформулируй короткое название темы чата (2–5 слов, без кавычек и точек в конце) на языке запроса.',
+            },
+            { role: 'user', content: params.userText.slice(0, 500) },
+          ],
+          max_completion_tokens: 48,
+        });
+        totalPromptTokens += titleResp.usage?.prompt_tokens ?? 0;
+        totalCompletionTokens += titleResp.usage?.completion_tokens ?? 0;
+        candidate =
+          titleResp.choices[0]?.message?.content?.trim().replace(/["«»\.]+$/g, '') || '';
+      }
       if (candidate) {
         params.chat.title = candidate.slice(0, 60);
         params.chat.autoTitled = true;
@@ -966,7 +1222,7 @@ export async function analyzeUploadedMeeting(params: {
   }> = [];
 
   if (apiKey) {
-    const client = new OpenAI({ apiKey });
+    const client = createOpenAiClient(apiKey);
     const prompt = [
       'Проанализируй транскрипт совещания и верни строго JSON без markdown-обертки со структурой:',
       '{',
@@ -982,18 +1238,48 @@ export async function analyzeUploadedMeeting(params: {
     ].join('\n');
 
     try {
-      const resp = await client.chat.completions.create({
-        model,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: prompt },
-          { role: 'user', content: `Файл: ${params.fileName}\n\nТранскрипт:\n${params.transcript.slice(0, 24000)}` },
-        ],
-        temperature: 0.2,
-      });
+      let raw = '{}';
+      let pTok = 0;
+      let cTok = 0;
+      try {
+        const resp = await client.chat.completions.create({
+          model,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: prompt },
+            {
+              role: 'user',
+              content: `Файл: ${params.fileName}\n\nТранскрипт:\n${params.transcript.slice(0, 6000)}`,
+            },
+          ],
+        });
+        raw = resp.choices[0]?.message?.content || '{}';
+        pTok = resp.usage?.prompt_tokens ?? 0;
+        cTok = resp.usage?.completion_tokens ?? 0;
+      } catch (firstErr) {
+        const status = (firstErr as { status?: number })?.status;
+        if (status !== 400 && status !== 404) throw firstErr;
+        const resp = await client.chat.completions.create({
+          model,
+          messages: [
+            { role: 'system', content: prompt },
+            {
+              role: 'user',
+              content: `Файл: ${params.fileName}\n\nТранскрипт:\n${params.transcript.slice(0, 5000)}`,
+            },
+          ],
+        });
+        raw = resp.choices[0]?.message?.content || '{}';
+        pTok = resp.usage?.prompt_tokens ?? 0;
+        cTok = resp.usage?.completion_tokens ?? 0;
+      }
 
-      const raw = resp.choices[0]?.message?.content || '{}';
-      const parsed = JSON.parse(raw) as {
+      const cleanedJson = raw
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+      const parsed = JSON.parse(cleanedJson) as {
         title?: string;
         summary?: string;
         keyDecisions?: string[];
@@ -1007,8 +1293,6 @@ export async function analyzeUploadedMeeting(params: {
       if (Array.isArray(parsed.suggestedTasks)) extractedTasks = parsed.suggestedTasks;
       if (Array.isArray(parsed.proposedDocuments)) proposedDocs = parsed.proposedDocuments;
 
-      const pTok = resp.usage?.prompt_tokens ?? 0;
-      const cTok = resp.usage?.completion_tokens ?? 0;
       const costUsd = calculateCostUsd(model, pTok, cTok);
       store.addLog({
         module: 'meetings',

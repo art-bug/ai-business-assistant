@@ -231,19 +231,19 @@ export interface DecisionCostLogEntry {
 
 export interface SettingsStatus {
   hasOpenaiKey: boolean;
-  openaiKeyMasked: string;
+  openaiBaseUrl: string;
   openaiModel: string;
   openaiCheckModel: string;
+  availableModels: string[];
   openaiMcpServerUrl: string;
+  hasMcpAuthToken: boolean;
   openaiVerified: boolean;
   openaiVerifyMessage: string;
   hasTodoistToken: boolean;
-  todoistTokenMasked: string;
   todoistVerified: boolean;
   todoistVerifyMessage: string;
   googleClientId: string;
   hasGoogleClientSecret: boolean;
-  googleSecretMasked: string;
   googleRedirectUri: string;
   googleConnected: boolean;
   googleVerifyMessage: string;
