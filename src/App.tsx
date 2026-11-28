@@ -48,6 +48,8 @@ export default function App() {
   const [centerWidthPct, setCenterWidthPct] = useState(20);
   const containerRef = useRef<HTMLDivElement>(null);
   const draggingDivider = useRef<'left' | 'center' | null>(null);
+  const lastGeneralChatIdRef = useRef<string>('');
+  const lastToolChatIdRef = useRef<string>('tool-tasks');
 
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<SettingsStatus | null>(null);
@@ -85,11 +87,20 @@ export default function App() {
       setLogs(data.logs);
       setRagChunkCount(data.ragChunkCount);
       setActiveChatId((prev) => {
-        if (preserveActive && prev && data.chats.some((c) => c.id === prev)) {
-          return prev;
+        const nextId =
+          preserveActive && prev && data.chats.some((c) => c.id === prev)
+            ? prev
+            : data.chats.find((c) => c.kind === 'general')?.id || data.chats[0]?.id || '';
+        const selected = data.chats.find((c) => c.id === nextId);
+        if (selected?.kind === 'general') {
+          lastGeneralChatIdRef.current = selected.id;
+        } else if (selected?.kind === 'tool') {
+          lastToolChatIdRef.current = selected.id;
+        } else if (!lastGeneralChatIdRef.current) {
+          const firstGeneral = data.chats.find((c) => c.kind === 'general');
+          if (firstGeneral) lastGeneralChatIdRef.current = firstGeneral.id;
         }
-        const firstGeneral = data.chats.find((c) => c.kind === 'general');
-        return firstGeneral?.id || data.chats[0]?.id || '';
+        return nextId;
       });
     } finally {
       setLoading(false);
@@ -136,9 +147,13 @@ export default function App() {
 
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    window.addEventListener('blur', onPointerUp);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('blur', onPointerUp);
     };
   }, [leftWidthPct]);
 
@@ -148,13 +163,45 @@ export default function App() {
     document.body.style.userSelect = 'none';
   };
 
+  const handleLeftTabChange = (tab: LeftTab) => {
+    setLeftTab(tab);
+    setViewMode('workspace');
+    if (tab === 'chats') {
+      const current = chats.find((c) => c.id === activeChatId);
+      if (current?.kind !== 'general') {
+        const preferred =
+          chats.find((c) => c.id === lastGeneralChatIdRef.current && c.kind === 'general') ||
+          chats.find((c) => c.kind === 'general');
+        if (preferred) {
+          lastGeneralChatIdRef.current = preferred.id;
+          setActiveChatId(preferred.id);
+        }
+      }
+    } else {
+      const current = chats.find((c) => c.id === activeChatId);
+      if (current?.kind !== 'tool') {
+        const preferred =
+          chats.find((c) => c.id === lastToolChatIdRef.current && c.kind === 'tool') ||
+          chats.find((c) => c.kind === 'tool');
+        const targetId = preferred?.id || 'tool-tasks';
+        lastToolChatIdRef.current = targetId;
+        setActiveChatId(targetId);
+      }
+    }
+  };
+
   const handleSelectChat = (chatId: string) => {
+    lastGeneralChatIdRef.current = chatId;
     setActiveChatId(chatId);
+    setLeftTab('chats');
     setViewMode('workspace');
   };
 
   const handleSelectTool = (toolId: ToolContextId) => {
-    setActiveChatId(`tool-${toolId}`);
+    const targetId = `tool-${toolId}`;
+    lastToolChatIdRef.current = targetId;
+    setActiveChatId(targetId);
+    setLeftTab('tools');
     setViewMode('workspace');
   };
 
@@ -167,6 +214,7 @@ export default function App() {
     const data = (await res.json()) as { chat: ChatSession };
     setChats((prev) => [data.chat, ...prev]);
     setMessagesMap((prev) => ({ ...prev, [data.chat.id]: [] }));
+    lastGeneralChatIdRef.current = data.chat.id;
     setActiveChatId(data.chat.id);
     setLeftTab('chats');
     setViewMode('workspace');
@@ -193,6 +241,10 @@ export default function App() {
       delete copy[chatId];
       return copy;
     });
+    if (lastGeneralChatIdRef.current === chatId) {
+      const nextGen = remaining.find((c) => c.kind === 'general');
+      lastGeneralChatIdRef.current = nextGen?.id || '';
+    }
     if (activeChatId === chatId) {
       const next = remaining.find((c) => c.kind === 'general') || remaining[0];
       setActiveChatId(next?.id || '');
@@ -325,7 +377,7 @@ export default function App() {
           language={language}
           widthPercent={leftWidthPct}
           leftTab={leftTab}
-          onLeftTabChange={setLeftTab}
+          onLeftTabChange={handleLeftTabChange}
           viewMode={viewMode}
           onViewModeChange={setViewMode}
           chats={chats}

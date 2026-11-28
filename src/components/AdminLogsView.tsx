@@ -80,7 +80,7 @@ export function AdminLogsView({
   }, [filtered]);
 
   return (
-    <div className="flex-1 h-full flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
+    <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
       {/* Header */}
       <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3">

@@ -91,15 +91,21 @@ export function LeftSidebar({
       className="h-full shrink-0 flex flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none overflow-hidden"
     >
       {/* 2 Tabs: Chats | Tools */}
-      <div className="px-3 pt-3 pb-2 border-b border-slate-200 dark:border-slate-800">
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+      <div className="shrink-0 px-2.5 pt-3 pb-2 border-b border-slate-200 dark:border-slate-800">
+        <div
+          role="tablist"
+          aria-label="Sidebar tabs"
+          className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={leftTab === 'chats' && viewMode === 'workspace'}
             onClick={() => {
               onLeftTabChange('chats');
               if (viewMode !== 'workspace') onViewModeChange('workspace');
             }}
-            className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-w-0 px-1.5 py-1.5 text-xs font-medium rounded-md transition-colors truncate cursor-pointer ${
               leftTab === 'chats' && viewMode === 'workspace'
                 ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -109,11 +115,13 @@ export function LeftSidebar({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={leftTab === 'tools' && viewMode === 'workspace'}
             onClick={() => {
               onLeftTabChange('tools');
               if (viewMode !== 'workspace') onViewModeChange('workspace');
             }}
-            className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-w-0 px-1.5 py-1.5 text-xs font-medium rounded-md transition-colors truncate cursor-pointer ${
               leftTab === 'tools' && viewMode === 'workspace'
                 ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -125,7 +133,7 @@ export function LeftSidebar({
       </div>
 
       {/* Tab Content */}
-      <div className="flex-1 overflow-y-auto px-3 py-2.5">
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5">
         {leftTab === 'chats' ? (
           <div className="space-y-1.5">
             {generalChats.map((chat) => {
