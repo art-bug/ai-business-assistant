@@ -85,6 +85,18 @@ export function SettingsView({
     },
   );
 
+  const [telegramBotName, setTelegramBotName] = useState(
+    settings.telegramBotName || '',
+  );
+  const [telegramToken, setTelegramToken] = useState('');
+  const [telegramBusy, setTelegramBusy] = useState(false);
+  const [telegramStatusText, setTelegramStatusText] = useState(
+    settings.telegramVerifyMessage || '',
+  );
+  const [telegramStatusOk, setTelegramStatusOk] = useState<boolean | null>(
+    settings.hasTelegramToken ? settings.telegramVerified : null,
+  );
+
   useEffect(() => {
     setOpenaiBaseUrl(settings.openaiBaseUrl || 'https://api.openai.com/v1');
     setOpenaiCheckModel(
@@ -96,6 +108,9 @@ export function SettingsView({
     setSttProvider(
       settings.sttProvider === 'openai_whisper' ? 'openai_whisper' : 'nemotron',
     );
+    if (settings.telegramBotName !== undefined) {
+      setTelegramBotName(settings.telegramBotName || '');
+    }
     if (settings.nemotronStatus) {
       setNemotronStatus(settings.nemotronStatus);
     }
@@ -104,6 +119,7 @@ export function SettingsView({
     settings.openaiCheckModel,
     settings.openaiMcpServerUrl,
     settings.sttProvider,
+    settings.telegramBotName,
     settings.nemotronStatus,
   ]);
 
@@ -415,6 +431,60 @@ export function SettingsView({
       onLogRefresh();
     } finally {
       setTodoistBusy(false);
+    }
+  };
+
+  const handleSaveTelegram = async () => {
+    setTelegramBusy(true);
+    try {
+      const res = await fetch('/api/settings/telegram', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          botName: telegramBotName.trim(),
+          token: telegramToken.trim() || undefined,
+        }),
+      });
+      const data = (await res.json()) as { settings: SettingsStatus };
+      if (data.settings) {
+        onSettingsUpdated(data.settings);
+        setTelegramBotName(data.settings.telegramBotName || '');
+      }
+      setTelegramToken('');
+      setTelegramStatusOk(null);
+      setTelegramStatusText('Настройки Telegram-бота сохранены на сервере');
+      onLogRefresh();
+    } finally {
+      setTelegramBusy(false);
+    }
+  };
+
+  const handleVerifyTelegram = async () => {
+    setTelegramBusy(true);
+    try {
+      const res = await fetch('/api/settings/telegram/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          botName: telegramBotName.trim(),
+          token: telegramToken.trim() || undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        message: string;
+        settings?: SettingsStatus;
+      };
+      setTelegramStatusOk(data.ok);
+      setTelegramStatusText(data.message);
+      if (data.settings) {
+        onSettingsUpdated(data.settings);
+        setTelegramBotName(data.settings.telegramBotName || '');
+      }
+      if (data.ok) setTelegramToken('');
+      onLogRefresh();
+    } finally {
+      setTelegramBusy(false);
     }
   };
 
@@ -733,7 +803,111 @@ export function SettingsView({
               )}
             </div>
 
-            {/* 3. Google Calendar */}
+            {/* 3. Telegram Bot Name & Token */}
+            <div className="space-y-2.5 pb-5 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  {language === 'ru' ? 'Telegram-бот' : 'Telegram Bot'}
+                </label>
+                {settings.telegramBotUsername && (
+                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    @{settings.telegramBotUsername}
+                  </span>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="telegram-bot-name"
+                  className="block text-[11px] text-slate-500 mb-1"
+                >
+                  {language === 'ru' ? 'Название бота' : 'Bot Name'}
+                </label>
+                <input
+                  id="telegram-bot-name"
+                  data-testid="telegram-bot-name-input"
+                  type="text"
+                  value={telegramBotName}
+                  onChange={(e) => setTelegramBotName(e.target.value)}
+                  placeholder={
+                    language === 'ru'
+                      ? 'Например: FocusDesk Ассистент'
+                      : 'e.g., FocusDesk Assistant'
+                  }
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="telegram-bot-token"
+                  className="block text-[11px] text-slate-500 mb-1"
+                >
+                  {language === 'ru' ? 'Токен Telegram-бота' : 'Telegram Bot Token'}
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="telegram-bot-token"
+                    data-testid="telegram-bot-token-input"
+                    type="password"
+                    value={telegramToken}
+                    onChange={(e) => setTelegramToken(e.target.value)}
+                    placeholder={
+                      settings.hasTelegramToken
+                        ? '•••••••••••• (введите новый для замены)'
+                        : '123456789:ABCdef...'
+                    }
+                    className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
+                  />
+                  <button
+                    type="button"
+                    data-testid="telegram-save-btn"
+                    disabled={telegramBusy}
+                    onClick={handleSaveTelegram}
+                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+                  >
+                    Сохранить
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="telegram-verify-btn"
+                    disabled={telegramBusy}
+                    onClick={handleVerifyTelegram}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer shrink-0"
+                  >
+                    {telegramBusy && <Loader2 className="w-3 h-3 animate-spin" />}
+                    <span>Проверить</span>
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                Чтобы бот видел всю переписку группы, отключите Group Privacy в @BotFather
+                (/setprivacy → Disable) и добавьте бота в группу.
+              </p>
+
+              {telegramStatusText && (
+                <div
+                  className={`flex items-start gap-1.5 text-xs ${
+                    telegramStatusOk === true
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : telegramStatusOk === false
+                        ? 'text-red-600 dark:text-red-400'
+                        : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {telegramStatusOk === true && (
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  )}
+                  {telegramStatusOk === false && (
+                    <XCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  )}
+                  <span className="break-words">{telegramStatusText}</span>
+                </div>
+              )}
+            </div>
+
+            {/* 4. Google Calendar */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">

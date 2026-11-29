@@ -59,7 +59,7 @@ async function computeOpenAiEmbeddings(
 }
 
 export async function indexContentIntoRag(params: {
-  sourceType: 'document' | 'meeting' | 'calendar';
+  sourceType: 'document' | 'meeting' | 'calendar' | 'telegram';
   sourceId: string;
   sourceTitle: string;
   text: string;
@@ -135,7 +135,7 @@ export async function indexContentIntoRag(params: {
 export async function searchRagChunks(
   query: string,
   topK = 6,
-  sourceFilter?: 'document' | 'meeting' | 'calendar',
+  sourceFilter?: 'document' | 'meeting' | 'calendar' | 'telegram',
 ): Promise<{ hits: RagSearchHit[]; usedOpenAi: boolean }> {
   const allChunks = store
     .getChunks()

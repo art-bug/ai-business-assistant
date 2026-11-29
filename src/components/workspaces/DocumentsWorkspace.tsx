@@ -673,7 +673,9 @@ export function DocumentsWorkspace({
                           ? 'Совещание'
                           : hit.sourceType === 'calendar'
                             ? 'Календарь'
-                            : 'Документ'}
+                            : hit.sourceType === 'telegram'
+                              ? 'Telegram'
+                              : 'Документ'}
                       </span>
                     </div>
                     <span className="font-mono text-blue-600 dark:text-blue-400 font-medium">

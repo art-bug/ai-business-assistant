@@ -10,6 +10,7 @@ import { DocumentsWorkspace } from './components/workspaces/DocumentsWorkspace';
 import { GeneralArtifactsView } from './components/workspaces/GeneralArtifactsView';
 import { MeetingsWorkspace } from './components/workspaces/MeetingsWorkspace';
 import { TasksWorkspace } from './components/workspaces/TasksWorkspace';
+import { TelegramWorkspace } from './components/workspaces/TelegramWorkspace';
 import { I18N } from './i18n';
 import { isDialogModelId, isReasoningEffort } from './models';
 import type {
@@ -69,6 +70,9 @@ export default function App() {
   const [draftsByChatId, setDraftsByChatId] = useState<Record<string, string>>({});
   const [selectedModel, setSelectedModel] = useState<DialogModelId>('gpt-6-luna');
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('medium');
+  const [selectedTelegramChatId, setSelectedTelegramChatId] = useState<number | undefined>(
+    undefined,
+  );
   const modelPrefsTouchedRef = useRef(false);
 
   // Sync Tailwind .dark class on <html>
@@ -315,6 +319,9 @@ export default function App() {
           language,
           model: selectedModel,
           reasoningEffort,
+          ...(resolvedChatId === 'tool-telegram' && selectedTelegramChatId !== undefined
+            ? { selectedTelegramChatId }
+            : {}),
         }),
       });
       const data = (await res.json()) as {
@@ -538,6 +545,26 @@ export default function App() {
                       setRagChunkCount(payload.ragChunkCount);
                     }
                   }}
+                  onLogRefresh={refreshLogsOnly}
+                />
+              ) : activeChat?.kind === 'tool' && activeChat.toolId === 'telegram' ? (
+                <TelegramWorkspace
+                  language={language}
+                  settings={settings}
+                  selectedChatId={selectedTelegramChatId}
+                  onSelectChatId={setSelectedTelegramChatId}
+                  selectedModel={selectedModel}
+                  reasoningEffort={reasoningEffort}
+                  refreshSignal={workspaceRefreshSignal}
+                  onOpenSettings={() => setViewMode('settings')}
+                  onSuggestedUpdated={setSuggestedTasks}
+                  onChatMessagesUpdated={(nextMsgs) =>
+                    setMessagesMap((prev) => ({
+                      ...prev,
+                      'tool-telegram': nextMsgs,
+                    }))
+                  }
+                  onRagCountUpdated={setRagChunkCount}
                   onLogRefresh={refreshLogsOnly}
                 />
               ) : (

@@ -12,6 +12,8 @@ import type {
   SettingsStatus,
   SttProvider,
   SuggestedTask,
+  TelegramGroup,
+  TelegramMessageItem,
 } from '../src/types.ts';
 import { DIALOG_MODELS, isDialogModelId, isEchoCheckModelId, isReasoningEffort } from '../src/models.ts';
 import { getNemotronStatus } from './nemotron.ts';
@@ -22,6 +24,7 @@ export interface StoredSecrets {
   sttOpenaiApiKeyEnc?: string;
   mcpAuthTokenEnc?: string;
   todoistApiTokenEnc?: string;
+  telegramBotTokenEnc?: string;
   googleClientSecretEnc?: string;
   googleAccessTokenEnc?: string;
   googleRefreshTokenEnc?: string;
@@ -42,6 +45,11 @@ export interface StoredSettings {
   openaiVerifyMessage: string;
   todoistVerified: boolean;
   todoistVerifyMessage: string;
+  telegramBotName?: string;
+  telegramBotUsername?: string;
+  telegramVerified?: boolean;
+  telegramVerifyMessage?: string;
+  telegramUpdateOffset?: number;
   googleClientId: string;
   googleRedirectUri: string;
   googleVerified: boolean;
@@ -56,6 +64,8 @@ export interface WorkspaceDatabase {
   suggestedTasks: SuggestedTask[];
   documents: DocumentItem[];
   meetings: MeetingItem[];
+  telegramGroups?: TelegramGroup[];
+  telegramMessages?: Record<string, TelegramMessageItem[]>;
   logs: DecisionCostLogEntry[];
 }
 
@@ -441,6 +451,15 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
       createdAt: iso(3000),
       updatedAt: iso(300),
     },
+    {
+      id: 'tool-telegram',
+      title: 'Telegram',
+      kind: 'tool',
+      toolId: 'telegram',
+      autoTitled: true,
+      createdAt: iso(3000),
+      updatedAt: iso(300),
+    },
   ];
 
   const messages: Record<string, ChatMessage[]> = {
@@ -644,6 +663,16 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
         },
       },
     ],
+    'tool-telegram': [
+      {
+        id: 'msg-tool-telegram-1',
+        chatId: 'tool-telegram',
+        role: 'assistant',
+        content:
+          'Это чат раздела «Telegram». Подключите бота в Настройках, выберите группу справа — я смогу читать переписку из базы знаний, отправлять сообщения в выбранную группу, находить поручения и предлагать задачи в Todoist прямо в Telegram с кнопками подтверждения.',
+        createdAt: iso(300),
+      },
+    ],
   };
 
   const logs: DecisionCostLogEntry[] = [
@@ -775,6 +804,11 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
       openaiVerifyMessage: envOpenai ? 'Задан из переменной окружения' : '',
       todoistVerified: false,
       todoistVerifyMessage: '',
+      telegramBotName: '',
+      telegramBotUsername: '',
+      telegramVerified: false,
+      telegramVerifyMessage: '',
+      telegramUpdateOffset: 0,
       googleClientId: envGoogleId,
       googleRedirectUri: effectiveRedirect,
       googleVerified: false,
@@ -790,6 +824,8 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
     suggestedTasks,
     documents: docs,
     meetings,
+    telegramGroups: [],
+    telegramMessages: {},
     logs,
   };
 
@@ -806,6 +842,7 @@ class WorkspaceStore {
       try {
         this.db = JSON.parse(fs.readFileSync(DB_PATH, 'utf8')) as WorkspaceDatabase;
         this.chunks = JSON.parse(fs.readFileSync(VECTORS_PATH, 'utf8')) as RagChunk[];
+        this.ensureTelegramDefaults();
         return;
       } catch {
         // fallback to fresh seed if corrupted
@@ -814,7 +851,49 @@ class WorkspaceStore {
     const seed = createSeedDatabase();
     this.db = seed.db;
     this.chunks = seed.chunks;
+    this.ensureTelegramDefaults();
     this.saveAll();
+  }
+
+  private ensureTelegramDefaults(): void {
+    let changed = false;
+    if (!Array.isArray(this.db.telegramGroups)) {
+      this.db.telegramGroups = [];
+      changed = true;
+    }
+    if (!this.db.telegramMessages || typeof this.db.telegramMessages !== 'object') {
+      this.db.telegramMessages = {};
+      changed = true;
+    }
+    if (!this.db.chats.some((c) => c.id === 'tool-telegram')) {
+      const now = new Date().toISOString();
+      this.db.chats.push({
+        id: 'tool-telegram',
+        title: 'Telegram',
+        kind: 'tool',
+        toolId: 'telegram',
+        autoTitled: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+      changed = true;
+    }
+    if (!this.db.messages['tool-telegram']) {
+      this.db.messages['tool-telegram'] = [
+        {
+          id: 'msg-tool-telegram-1',
+          chatId: 'tool-telegram',
+          role: 'assistant',
+          content:
+            'Это чат раздела «Telegram». Подключите бота в Настройках, выберите группу справа — я смогу читать переписку из базы знаний, отправлять сообщения в выбранную группу, находить поручения и предлагать задачи в Todoist прямо в Telegram с кнопками подтверждения.',
+          createdAt: new Date().toISOString(),
+        },
+      ];
+      changed = true;
+    }
+    if (changed) {
+      this.saveDb();
+    }
   }
 
   saveDb(): void {
@@ -845,7 +924,7 @@ class WorkspaceStore {
   }
 
   setChunksForSource(
-    sourceType: 'document' | 'meeting' | 'calendar',
+    sourceType: 'document' | 'meeting' | 'calendar' | 'telegram',
     sourceId: string,
     newChunks: RagChunk[],
   ): void {
@@ -856,7 +935,10 @@ class WorkspaceStore {
     this.saveChunks();
   }
 
-  removeChunksForSource(sourceType: 'document' | 'meeting' | 'calendar', sourceId: string): void {
+  removeChunksForSource(
+    sourceType: 'document' | 'meeting' | 'calendar' | 'telegram',
+    sourceId: string,
+  ): void {
     this.chunks = this.chunks.filter(
       (c) => !(c.sourceType === sourceType && c.sourceId === sourceId),
     );
@@ -917,6 +999,14 @@ class WorkspaceStore {
     return (
       decryptSecret(this.db.settings.secrets.todoistApiTokenEnc) ||
       process.env.TODOIST_API_TOKEN?.trim() ||
+      ''
+    );
+  }
+
+  getTelegramToken(): string {
+    return (
+      decryptSecret(this.db.settings.secrets.telegramBotTokenEnc) ||
+      process.env.TELEGRAM_BOT_TOKEN?.trim() ||
       ''
     );
   }
@@ -996,6 +1086,11 @@ class WorkspaceStore {
       hasTodoistToken: Boolean(todoist),
       todoistVerified: this.db.settings.todoistVerified,
       todoistVerifyMessage: this.db.settings.todoistVerifyMessage,
+      telegramBotName: this.db.settings.telegramBotName || '',
+      telegramBotUsername: this.db.settings.telegramBotUsername || '',
+      hasTelegramToken: Boolean(this.getTelegramToken()),
+      telegramVerified: Boolean(this.db.settings.telegramVerified),
+      telegramVerifyMessage: this.db.settings.telegramVerifyMessage || '',
       googleClientId: google.clientId,
       hasGoogleClientSecret: Boolean(google.clientSecret),
       googleRedirectUri: google.redirectUri,

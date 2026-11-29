@@ -5,7 +5,12 @@ import path from 'node:path';
 import express from 'express';
 import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
-import { analyzeUploadedMeeting, runAgentTurn } from './server/agent.ts';
+import {
+  analyzeTelegramGroupForTasks,
+  analyzeUploadedMeeting,
+  handleTelegramDirectBotMessage,
+  runAgentTurn,
+} from './server/agent.ts';
 import {
   buildGoogleOAuthUrl,
   createGoogleCalendarEventApi,
@@ -35,6 +40,18 @@ import { convertUsdToRub, roundDurationSec } from './server/pricing.ts';
 import { indexContentIntoRag, searchRagChunks } from './server/rag.ts';
 import { getNemotronStatus, startNemotronDownload } from './server/nemotron.ts';
 import { encryptSecret, store } from './server/storage.ts';
+import {
+  getTelegramGroupMessages,
+  listTelegramGroups,
+  registerTelegramAiBridge,
+  restartTelegramPolling,
+  sendTelegramTextMessage,
+  startTelegramPolling,
+  stopTelegramPolling,
+  syncTelegramProposalMessageStatus,
+  syncTelegramUpdates,
+  verifyTelegramBotConnection,
+} from './server/telegram.ts';
 import { isDialogModelId, isEchoCheckModelId, isReasoningEffort } from './src/models.ts';
 import type {
   ChatMessage,
@@ -61,6 +78,11 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true }));
+
+  registerTelegramAiBridge({
+    handleBotMessage: handleTelegramDirectBotMessage,
+    analyzeGroupForTasks: analyzeTelegramGroupForTasks,
+  });
 
   // =========================================================================
   // Bootstrap
@@ -513,6 +535,67 @@ async function startServer() {
     });
   });
 
+  app.post('/api/settings/telegram', (req, res) => {
+    const { botName, token } = req.body as {
+      botName?: string;
+      token?: string;
+    };
+    const db = store.getDb();
+    let tokenChanged = false;
+    if (typeof botName === 'string') {
+      db.settings.telegramBotName = botName.trim();
+    }
+    if (typeof token === 'string' && token.trim()) {
+      db.settings.secrets.telegramBotTokenEnc = encryptSecret(token.trim());
+      db.settings.telegramVerified = false;
+      db.settings.telegramVerifyMessage = 'Токен сохранён, ожидает проверки';
+      tokenChanged = true;
+    }
+    store.saveDb();
+    if (tokenChanged) {
+      restartTelegramPolling();
+    }
+    store.addLog({
+      module: 'settings',
+      actionType: 'Сохранение настроек Telegram-бота',
+      decisionSummary: db.settings.telegramBotName
+        ? `Обновлены параметры Telegram-бота (${db.settings.telegramBotName})`
+        : 'Обновлены параметры Telegram-бота',
+      reasoningSummary: 'Токен бота зашифрован AES-256-GCM и сохранён исключительно на сервере.',
+      toolsCalledRu: ['Сохранение настроек Telegram'],
+      status: 'info',
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec: 0.1,
+      costUsd: 0,
+    });
+    res.json({ settings: store.getPublicSettingsStatus() });
+  });
+
+  app.post('/api/settings/telegram/verify', async (req, res) => {
+    const { botName, token } = req.body as {
+      botName?: string;
+      token?: string;
+    };
+    const db = store.getDb();
+    if (typeof botName === 'string') {
+      db.settings.telegramBotName = botName.trim();
+    }
+    if (typeof token === 'string' && token.trim()) {
+      db.settings.secrets.telegramBotTokenEnc = encryptSecret(token.trim());
+      store.saveDb();
+    }
+    const result = await verifyTelegramBotConnection({
+      botName: typeof botName === 'string' ? botName : undefined,
+      token: typeof token === 'string' && token.trim() ? token.trim() : undefined,
+    });
+    res.status(result.ok ? 200 : 400).json({
+      ...result,
+      settings: store.getPublicSettingsStatus(),
+    });
+  });
+
   app.get(['/auth/google/callback', '/auth/google/callback/'], async (req, res) => {
     const code = typeof req.query.code === 'string' ? req.query.code : '';
     const errParam = typeof req.query.error === 'string' ? req.query.error : '';
@@ -607,11 +690,12 @@ async function startServer() {
   });
 
   app.post('/api/chats/:id/messages', async (req, res) => {
-    const { text, language, model, reasoningEffort } = req.body as {
+    const { text, language, model, reasoningEffort, selectedTelegramChatId } = req.body as {
       text?: string;
       language?: 'ru' | 'en';
       model?: string;
       reasoningEffort?: ReasoningEffort;
+      selectedTelegramChatId?: number;
     };
     const db = store.getDb();
     const chat = db.chats.find((c) => c.id === req.params.id);
@@ -643,6 +727,11 @@ async function startServer() {
     db.messages[chat.id].push(userMessage);
     chat.updatedAt = new Date().toISOString();
 
+    const parsedTgChatId =
+      typeof selectedTelegramChatId === 'number' && Number.isSafeInteger(selectedTelegramChatId)
+        ? selectedTelegramChatId
+        : undefined;
+
     try {
       const result = await runAgentTurn({
         chat,
@@ -650,6 +739,7 @@ async function startServer() {
         language: language === 'en' ? 'en' : 'ru',
         model: typeof model === 'string' ? model.trim() : undefined,
         reasoningEffort: isReasoningEffort(reasoningEffort) ? reasoningEffort : undefined,
+        selectedTelegramChatId: parsedTgChatId,
       });
       db.messages[chat.id].push(result.assistantMessage);
       chat.updatedAt = new Date().toISOString();
@@ -932,13 +1022,14 @@ async function startServer() {
       if (priority) item.priority = priority;
       if (dueDate) item.dueDate = dueDate;
       store.saveDb();
+      await syncTelegramProposalMessageStatus(item);
       res.json({ suggestedTask: item, createdTask: created });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
     }
   });
 
-  app.post('/api/suggested-tasks/:id/dismiss', (req, res) => {
+  app.post('/api/suggested-tasks/:id/dismiss', async (req, res) => {
     const db = store.getDb();
     const item = db.suggestedTasks.find((s) => s.id === req.params.id);
     if (!item) {
@@ -947,7 +1038,222 @@ async function startServer() {
     }
     item.status = 'dismissed';
     store.saveDb();
+    await syncTelegramProposalMessageStatus(item);
     res.json({ suggestedTask: item });
+  });
+
+  // =========================================================================
+  // Telegram Groups, Messages & AI Bot Integration
+  // =========================================================================
+  const parseTelegramChatIdParam = (raw: unknown): number | null => {
+    const str = String(raw ?? '').trim();
+    if (!/^-?\d{1,20}$/.test(str)) return null;
+    const n = Number(str);
+    return Number.isSafeInteger(n) ? n : null;
+  };
+
+  app.get('/api/telegram/state', (req, res) => {
+    const db = store.getDb();
+    const groups = listTelegramGroups();
+    const reqChatId =
+      req.query.chatId !== undefined ? parseTelegramChatIdParam(req.query.chatId) : null;
+    if (req.query.chatId !== undefined && reqChatId === null) {
+      res.status(400).json({ error: 'Некорректный идентификатор Telegram-группы' });
+      return;
+    }
+    const selectedChatId =
+      reqChatId !== null && groups.some((g) => g.chatId === reqChatId)
+        ? reqChatId
+        : reqChatId !== null
+          ? reqChatId
+          : groups[0]?.chatId ?? null;
+
+    res.json({
+      configured: Boolean(store.getTelegramToken()),
+      verified: Boolean(db.settings.telegramVerified),
+      botName: db.settings.telegramBotName || '',
+      botUsername: db.settings.telegramBotUsername || '',
+      groups,
+      selectedChatId,
+      messages: selectedChatId !== null ? getTelegramGroupMessages(selectedChatId) : [],
+      suggestedTasks: db.suggestedTasks,
+      ragChunkCount: store.getChunks().length,
+    });
+  });
+
+  app.post('/api/telegram/sync', async (req, res) => {
+    if (!store.getTelegramToken()) {
+      res.status(400).json({ ok: false, error: 'Токен Telegram-бота не настроен' });
+      return;
+    }
+    const bodyChatId =
+      (req.body as { chatId?: unknown })?.chatId !== undefined
+        ? parseTelegramChatIdParam((req.body as { chatId?: unknown }).chatId)
+        : null;
+    try {
+      const syncResult = await syncTelegramUpdates({ waitTimeoutSec: 0 });
+      const db = store.getDb();
+      const groups = listTelegramGroups();
+      const selectedChatId =
+        bodyChatId !== null ? bodyChatId : groups[0]?.chatId ?? null;
+      res.json({
+        ok: true,
+        ...syncResult,
+        groups,
+        selectedChatId,
+        messages: selectedChatId !== null ? getTelegramGroupMessages(selectedChatId) : [],
+        suggestedTasks: db.suggestedTasks,
+        ragChunkCount: store.getChunks().length,
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post('/api/telegram/groups/:chatId/send', async (req, res) => {
+    if (!store.getTelegramToken()) {
+      res.status(400).json({ ok: false, error: 'Токен Telegram-бота не настроен' });
+      return;
+    }
+    const chatId = parseTelegramChatIdParam(req.params.chatId);
+    if (chatId === null) {
+      res.status(400).json({ ok: false, error: 'Некорректный ID Telegram-группы' });
+      return;
+    }
+    const { text, viaAgent, language, model, reasoningEffort } = req.body as {
+      text?: string;
+      viaAgent?: boolean;
+      language?: 'ru' | 'en';
+      model?: string;
+      reasoningEffort?: ReasoningEffort;
+    };
+    const cleanText = (text || '').trim();
+    if (!cleanText) {
+      res.status(400).json({ ok: false, error: 'Введите текст сообщения' });
+      return;
+    }
+
+    const db = store.getDb();
+    try {
+      if (viaAgent) {
+        const tgChat =
+          db.chats.find((c) => c.id === 'tool-telegram') ||
+          db.chats.find((c) => c.kind === 'tool' && c.toolId === 'telegram');
+        if (!tgChat) {
+          res.status(500).json({ ok: false, error: 'Системный чат Telegram не найден' });
+          return;
+        }
+        if (!db.messages[tgChat.id]) db.messages[tgChat.id] = [];
+
+        const groupTitle =
+          (db.telegramGroups || []).find((g) => g.chatId === chatId)?.title ||
+          `Чат ${chatId}`;
+        const userMessage: ChatMessage = {
+          id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+          chatId: tgChat.id,
+          role: 'user',
+          content: `[Telegram · ${groupTitle}] ${cleanText}`,
+          createdAt: new Date().toISOString(),
+        };
+        db.messages[tgChat.id].push(userMessage);
+        tgChat.updatedAt = new Date().toISOString();
+
+        const agentInstruction = [
+          `Пользователь работает с Telegram-группой «${groupTitle}» (chatId: ${chatId}) и просит выполнить следующее сообщение/поручение:`,
+          cleanText,
+          'Если пользователь просит написать/отправить сообщение в группу или ответить участникам — вызови send_telegram_message для указанного chatId. Если просит предложить задачу с кнопками — вызови propose_telegram_task. Если просит проанализировать переписку или ответить на вопрос — используй read_telegram_messages и search_knowledge_base.',
+        ].join('\n');
+
+        const result = await runAgentTurn({
+          chat: tgChat,
+          userText: agentInstruction,
+          language: language === 'en' ? 'en' : 'ru',
+          model: typeof model === 'string' && isDialogModelId(model.trim()) ? model.trim() : undefined,
+          reasoningEffort: isReasoningEffort(reasoningEffort) ? reasoningEffort : undefined,
+          selectedTelegramChatId: chatId,
+        });
+        db.messages[tgChat.id].push(result.assistantMessage);
+        tgChat.updatedAt = new Date().toISOString();
+        store.saveDb();
+
+        res.json({
+          ok: true,
+          groups: listTelegramGroups(),
+          messages: getTelegramGroupMessages(chatId),
+          assistantMessage: result.assistantMessage,
+          telegramChatMessages: db.messages[tgChat.id],
+          suggestedTasks: db.suggestedTasks,
+          mutatedState: result.mutatedState,
+          ragChunkCount: store.getChunks().length,
+        });
+        return;
+      }
+
+      const sent = await sendTelegramTextMessage({
+        chatId,
+        text: cleanText,
+      });
+      const groupTitle =
+        (db.telegramGroups || []).find((g) => g.chatId === chatId)?.title ||
+        `Чат ${chatId}`;
+      store.addLog({
+        module: 'telegram',
+        actionType: 'Отправка сообщения в Telegram',
+        decisionSummary: `Бот отправил сообщение в «${groupTitle}»`,
+        reasoningSummary: cleanText.slice(0, 180),
+        toolsCalledRu: ['Отправка сообщения Telegram'],
+        status: 'success',
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        durationSec: 0.2,
+        costUsd: 0,
+      });
+      res.json({
+        ok: true,
+        groups: listTelegramGroups(),
+        messages: getTelegramGroupMessages(chatId),
+        sentItem: sent.item,
+        suggestedTasks: db.suggestedTasks,
+        ragChunkCount: store.getChunks().length,
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post('/api/telegram/groups/:chatId/analyze', async (req, res) => {
+    const chatId = parseTelegramChatIdParam(req.params.chatId);
+    if (chatId === null) {
+      res.status(400).json({ ok: false, error: 'Некорректный ID Telegram-группы' });
+      return;
+    }
+    try {
+      const proposedTasks = await analyzeTelegramGroupForTasks(chatId, {
+        onlyUnanalyzed: false,
+        sendProposalsToTelegram: true,
+      });
+      const db = store.getDb();
+      res.json({
+        ok: true,
+        proposedTasks,
+        groups: listTelegramGroups(),
+        messages: getTelegramGroupMessages(chatId),
+        suggestedTasks: db.suggestedTasks,
+        ragChunkCount: store.getChunks().length,
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   });
 
   // =========================================================================
@@ -1501,7 +1807,14 @@ async function startServer() {
   const PORT = 3000;
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`FocusDesk server running on http://0.0.0.0:${PORT}`);
+    startTelegramPolling();
   });
+
+  const handleShutdown = () => {
+    stopTelegramPolling();
+  };
+  process.once('SIGTERM', handleShutdown);
+  process.once('SIGINT', handleShutdown);
 }
 
 startServer().catch((err) => {

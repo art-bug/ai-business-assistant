@@ -14,6 +14,7 @@ import type {
   ReasoningEffort,
   ReasoningStep,
   SuggestedTask,
+  TelegramMessageItem,
   WorkspaceArtifact,
 } from '../src/types.ts';
 import { getReasoningLabel, isReasoningEffort } from '../src/models.ts';
@@ -31,20 +32,31 @@ import {
 import { calculateCostUsd, convertUsdToRub, roundDurationSec } from './pricing.ts';
 import { indexContentIntoRag, searchRagChunks } from './rag.ts';
 import { store } from './storage.ts';
+import {
+  getTelegramGroupMessages,
+  listTelegramGroups,
+  proposeTaskToTelegram,
+  sendTelegramTextMessage,
+} from './telegram.ts';
 
 export const TOOL_LABELS_RU: Record<string, string> = {
   search_knowledge_base: 'Поиск по базе знаний (RAG)',
   list_todoist_tasks: 'Просмотр задач в Todoist',
   create_todoist_task: 'Создание задачи в Todoist',
   complete_todoist_task: 'Завершение задачи в Todoist',
-  list_suggested_tasks: 'Просмотр предложенных задач со встреч',
-  manage_suggested_tasks: 'Обработка предложенных задач',
+  list_suggested_tasks: 'Просмотр предлагаемых задач',
+  manage_suggested_tasks: 'Обработка предлагаемых задач',
   list_calendar_events: 'Просмотр расписания Google Календаря',
   create_calendar_event: 'Создание встречи в Google Календаре',
   list_documents: 'Просмотр списка документов',
   create_document: 'Создание нового документа',
   fetch_google_link_realtime: 'Чтение Google-документа в реальном времени',
   list_meetings: 'Просмотр списка совещаний',
+  list_telegram_groups: 'Список групп Telegram',
+  read_telegram_messages: 'Чтение переписки Telegram',
+  send_telegram_message: 'Отправка сообщения в Telegram',
+  propose_telegram_task: 'Предложение задачи в Telegram и Todoist',
+  analyze_telegram_group: 'Анализ переписки Telegram на поручения',
   propose_interactive_form: 'Формирование интерактивной формы',
   publish_workspace_artifact: 'Публикация материалов в рабочей области',
 };
@@ -63,7 +75,7 @@ const AGENT_TOOLS: ChatCompletionTool[] = [
           top_k: { type: 'number', description: 'Количество фрагментов (по умолчанию 5)' },
           source_filter: {
             type: 'string',
-            enum: ['document', 'meeting', 'calendar'],
+            enum: ['document', 'meeting', 'calendar', 'telegram'],
             description: 'Необязательный фильтр по типу источника',
           },
         },
@@ -231,6 +243,89 @@ const AGENT_TOOLS: ChatCompletionTool[] = [
   {
     type: 'function',
     function: {
+      name: 'list_telegram_groups',
+      description: 'Получить список Telegram-групп и чатов, обнаруженных ботом.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_telegram_messages',
+      description:
+        'Прочитать последние сообщения из выбранной или указанной Telegram-группы.',
+      parameters: {
+        type: 'object',
+        properties: {
+          chat_id: {
+            type: 'number',
+            description: 'ID Telegram-группы (если не указан — используется текущая выбранная группа)',
+          },
+          limit: { type: 'number', description: 'Количество последних сообщений (по умолчанию 25)' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'send_telegram_message',
+      description:
+        'Отправить текстовое сообщение от имени бота в выбранную или указанную Telegram-группу.',
+      parameters: {
+        type: 'object',
+        properties: {
+          chat_id: {
+            type: 'number',
+            description: 'ID Telegram-группы (если не указан — используется текущая выбранная группа)',
+          },
+          text: { type: 'string', description: 'Текст сообщения для отправки в Telegram' },
+        },
+        required: ['text'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'propose_telegram_task',
+      description:
+        'Предложить задачу: добавить её в раздел «Предлагаемые задачи» и отправить в Telegram-группу с кнопками «Создать в Todoist» и «Отклонить».',
+      parameters: {
+        type: 'object',
+        properties: {
+          chat_id: { type: 'number', description: 'ID Telegram-группы' },
+          title: { type: 'string', description: 'Название задачи' },
+          description: { type: 'string', description: 'Описание задачи' },
+          due_date: { type: 'string', description: 'Срок в формате YYYY-MM-DD' },
+          priority: { type: 'number', description: 'Приоритет 1 (обычный) .. 4 (критичный)' },
+          suggested_project: { type: 'string', description: 'Название проекта (например Продукт)' },
+        },
+        required: ['title', 'description', 'due_date', 'priority'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'analyze_telegram_group',
+      description:
+        'Проанализировать сообщения выбранной или указанной Telegram-группы, найти поручения и предложить задачи в «Предлагаемые задачи» и в Telegram с кнопками подтверждения.',
+      parameters: {
+        type: 'object',
+        properties: {
+          chat_id: { type: 'number', description: 'ID Telegram-группы' },
+          send_to_telegram: {
+            type: 'boolean',
+            description: 'Отправлять ли найденные задачи в Telegram с кнопками (по умолчанию true)',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'propose_interactive_form',
       description:
         'Показать пользователю интерактивную форму в чате (кнопки, поля ввода, селекты, ползунки, даты) для подтверждения действия или уточнения параметров.',
@@ -358,6 +453,16 @@ function summarizeToolOutcomeRu(toolName: string, result: unknown): string {
       return `Загружены актуальные данные (${String(r.title || 'Google')})`;
     case 'list_meetings':
       return `Совещаний в базе: ${Array.isArray(r.meetings) ? r.meetings.length : 0}`;
+    case 'list_telegram_groups':
+      return `Групп Telegram: ${Array.isArray(r.groups) ? r.groups.length : 0}`;
+    case 'read_telegram_messages':
+      return `Сообщений Telegram: ${Array.isArray(r.messages) ? r.messages.length : 0}`;
+    case 'send_telegram_message':
+      return 'Сообщение отправлено в Telegram';
+    case 'propose_telegram_task':
+      return `Задача «${String((r.suggestedTask as { title?: string })?.title || '')}» предложена в Telegram и в приложении`;
+    case 'analyze_telegram_group':
+      return `Найдено и предложено задач: ${Array.isArray(r.proposedTasks) ? r.proposedTasks.length : 0}`;
     case 'propose_interactive_form':
       return 'Подготовлена интерактивная форма для пользователя';
     case 'publish_workspace_artifact':
@@ -365,6 +470,19 @@ function summarizeToolOutcomeRu(toolName: string, result: unknown): string {
     default:
       return 'Шаг выполнен';
   }
+}
+
+function buildWeekDatesHint(): string {
+  const daysRu = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
+  const now = new Date();
+  const lines: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const d = new Date(now.getTime() + i * 86_400_000);
+    const isoDate = d.toISOString().slice(0, 10);
+    const dayName = daysRu[d.getDay()];
+    lines.push(`${i === 0 ? 'сегодня' : i === 1 ? 'завтра' : `+${i} дн.`} = ${isoDate} (${dayName})`);
+  }
+  return lines.join('; ');
 }
 
 function resolveGatewayModelId(requested: string, availableModels?: string[]): string {
@@ -383,6 +501,7 @@ export async function runAgentTurn(params: {
   language: 'ru' | 'en';
   model?: string;
   reasoningEffort?: ReasoningEffort;
+  selectedTelegramChatId?: number;
 }): Promise<{
   assistantMessage: ChatMessage;
   updatedTitle?: string;
@@ -438,15 +557,23 @@ export async function runAgentTurn(params: {
   const client = createOpenAiClient(apiKey);
   const history = (db.messages[params.chat.id] || []).slice(-14);
 
+  const selectedTgGroup =
+    params.selectedTelegramChatId !== undefined
+      ? (db.telegramGroups || []).find((g) => g.chatId === params.selectedTelegramChatId)
+      : (db.telegramGroups || [])[0];
+
   const contextHintMap: Record<string, string> = {
     tasks:
-      'Пользователь находится во вкладке «Задачи». Он может спрашивать про Todoist, просить создать/закрыть задачу или управлять задачами из «Предложенные со встреч» (например, голосом «вот эту создай, а вторую нет»).',
+      'Пользователь находится во вкладке «Задачи». Он может спрашивать про Todoist, просить создать/закрыть задачу или управлять задачами из «Предлагаемые задачи» (например, голосом «вот эту создай, а вторую нет»).',
     calendar:
       'Пользователь находится во вкладке «Календарь». Помогай просматривать и планировать встречи в Google Календаре. При создании встречи уточняй или предлагай форму через propose_interactive_form, если не хватает времени/названия.',
     documents:
       'Пользователь находится во вкладке «Документы». Помогай искать по RAG-базе, создавать новые plain/rich документы и перечитывать публичные Google-ссылки в реальном времени.',
     meetings:
       'Пользователь находится во вкладке «Совещания». Помогай разбирать транскрипты, искать детали прошлых встреч, предлагать создание итоговых документов через propose_interactive_form и связывать решения с задачами.',
+    telegram: selectedTgGroup
+      ? `Пользователь находится во вкладке «Telegram». Сейчас выбрана группа «${selectedTgGroup.title}» (chatId: ${selectedTgGroup.chatId}). Ты можешь читать переписку (read_telegram_messages), искать по базе знаний (search_knowledge_base), отправлять сообщения от бота в группу (send_telegram_message), анализировать поручения (analyze_telegram_group) и предлагать задачи в Todoist и в Telegram с кнопками (propose_telegram_task).`
+      : 'Пользователь находится во вкладке «Telegram». Используй list_telegram_groups, read_telegram_messages, send_telegram_message, analyze_telegram_group, propose_telegram_task и search_knowledge_base.',
     general:
       'Пользователь находится в обычном чате. Если в ответе есть таблицы, сравнения, планы, списки или ссылки — обязательно вызывай publish_workspace_artifact, чтобы они красиво отобразились в правой рабочей области.',
   };
@@ -457,17 +584,18 @@ export async function runAgentTurn(params: {
       : contextHintMap.general;
 
   const nowIso = new Date().toISOString();
+  const weekHint = buildWeekDatesHint();
   const systemPrompt = [
     'Ты — персональный AI бизнес-ассистент FocusDesk.',
-    `Текущая дата и время (ISO): ${nowIso}.`,
+    `Текущая дата и время (ISO): ${nowIso}. Календарь ближайших дней: ${weekHint}.`,
     scopeHint,
     'Правила работы:',
     '1. Отвечай четко, по делу, без канцелярщины и без рекламных фраз. Язык общения пользователя: ' +
       (params.language === 'en' ? 'английский (но рассуждения в JSON всегда на русском).' : 'русский.'),
-    '2. У тебя есть полный доступ ко всем инструментам (RAG-база, Todoist, Google Календарь, Документы, Google-ссылки в реальном времени, Совещания, Формы, Артефакты).',
+    '2. У тебя есть полный доступ ко всем инструментам (RAG-база, Todoist, Google Календарь, Документы, Google-ссылки в реальном времени, Совещания, Telegram-группы, Формы, Артефакты).',
     '3. Если нужно подтверждение пользователя, выбор проекта, уточнение параметров встречи/документа или ввод текста — вызывай инструмент propose_interactive_form.',
     '4. В итоговом сообщении рассуждения и краткое резюме для журнала ВСЕГДА формируй на русском языке человеческими терминами.',
-    '5. Никогда не придумывай несуществующие задачи Todoist или события календаря: если интеграция не подключена, честно сообщи об этом и предложи подключить ее в Настройках.',
+    '5. Никогда не придумывай несуществующие задачи Todoist, события календаря или сообщения Telegram: если интеграция не подключена, честно сообщи об этом и предложи подключить ее в Настройках.',
   ].join('\n');
 
   const openAiMessages: ChatCompletionMessageParam[] = [
@@ -737,6 +865,83 @@ export async function runAgentTurn(params: {
           };
           break;
         }
+        case 'list_telegram_groups': {
+          toolResult = { groups: listTelegramGroups() };
+          break;
+        }
+        case 'read_telegram_messages': {
+          const targetId =
+            Number(args.chat_id) ||
+            params.selectedTelegramChatId ||
+            listTelegramGroups()[0]?.chatId;
+          if (!targetId) {
+            toolResult = { error: 'Нет доступных Telegram-групп', messages: [] };
+            break;
+          }
+          const limit = Math.max(1, Math.min(80, Number(args.limit) || 25));
+          const msgs = getTelegramGroupMessages(targetId).slice(-limit);
+          toolResult = { chatId: targetId, messages: msgs };
+          break;
+        }
+        case 'send_telegram_message': {
+          const targetId =
+            Number(args.chat_id) ||
+            params.selectedTelegramChatId ||
+            listTelegramGroups()[0]?.chatId;
+          if (!targetId) {
+            throw new Error('Выберите Telegram-группу или укажите chat_id');
+          }
+          const textToSend = String(args.text || '').trim();
+          if (!textToSend) {
+            throw new Error('Текст сообщения пустой');
+          }
+          const sent = await sendTelegramTextMessage({
+            chatId: targetId,
+            text: textToSend,
+          });
+          mutatedState = true;
+          toolResult = { ok: true, chatId: targetId, sentMessage: sent.item };
+          break;
+        }
+        case 'propose_telegram_task': {
+          const targetId =
+            Number(args.chat_id) ||
+            params.selectedTelegramChatId ||
+            listTelegramGroups()[0]?.chatId;
+          if (!targetId) {
+            throw new Error('Выберите Telegram-группу или укажите chat_id');
+          }
+          const proposed = await proposeTaskToTelegram({
+            chatId: targetId,
+            title: String(args.title || 'Новая задача'),
+            description: String(args.description || ''),
+            dueDate: String(args.due_date || ''),
+            priority: (Number(args.priority) || 3) as 1 | 2 | 3 | 4,
+            suggestedProject: args.suggested_project
+              ? String(args.suggested_project)
+              : undefined,
+            sendToTelegram: args.send_to_telegram !== false,
+          });
+          mutatedState = true;
+          toolResult = proposed;
+          break;
+        }
+        case 'analyze_telegram_group': {
+          const targetId =
+            Number(args.chat_id) ||
+            params.selectedTelegramChatId ||
+            listTelegramGroups()[0]?.chatId;
+          if (!targetId) {
+            throw new Error('Выберите Telegram-группу или укажите chat_id');
+          }
+          const proposedTasks = await analyzeTelegramGroupForTasks(targetId, {
+            onlyUnanalyzed: false,
+            sendProposalsToTelegram: args.send_to_telegram !== false,
+          });
+          mutatedState = true;
+          toolResult = { chatId: targetId, proposedTasks };
+          break;
+        }
         case 'propose_interactive_form': {
           formSpec = {
             formId: `form-${crypto.randomUUID().slice(0, 8)}`,
@@ -888,6 +1093,38 @@ export async function runAgentTurn(params: {
         },
         strict: false,
       },
+      {
+        type: 'function',
+        name: 'telegram_actions',
+        description:
+          'Работа с Telegram: list_groups, read_messages, send_message, propose_task (в «Предлагаемые задачи» + кнопки в Telegram), analyze_group.',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: [
+                'list_groups',
+                'read_messages',
+                'send_message',
+                'propose_task',
+                'analyze_group',
+              ],
+            },
+            chat_id: { type: 'number' },
+            text: { type: 'string' },
+            title: { type: 'string' },
+            description: { type: 'string' },
+            due_date: { type: 'string' },
+            priority: { type: 'number' },
+            suggested_project: { type: 'string' },
+            limit: { type: 'number' },
+          },
+          required: ['action'],
+          additionalProperties: false,
+        },
+        strict: false,
+      },
     ];
 
     if (mcpNames.length > 0) {
@@ -1017,6 +1254,16 @@ export async function runAgentTurn(params: {
           } catch {
             mappedArgs = {};
           }
+        } else if (fc.name === 'telegram_actions') {
+          const act = String(rawArgs.action || '');
+          const map: Record<string, string> = {
+            list_groups: 'list_telegram_groups',
+            read_messages: 'read_telegram_messages',
+            send_message: 'send_telegram_message',
+            propose_task: 'propose_telegram_task',
+            analyze_group: 'analyze_telegram_group',
+          };
+          mappedFn = map[act] || 'list_telegram_groups';
         } else if (fc.name === 'external_mcp') {
           const requestedName = String(rawArgs.tool_name || '');
           const matchedKey = Array.from(mcpToolMap.entries()).find(
@@ -1213,11 +1460,15 @@ export async function runAgentTurn(params: {
     },
   };
 
-  const moduleMap: Record<string, 'chat' | 'tasks' | 'calendar' | 'documents' | 'meetings'> = {
+  const moduleMap: Record<
+    string,
+    'chat' | 'tasks' | 'calendar' | 'documents' | 'meetings' | 'telegram'
+  > = {
     tasks: 'tasks',
     calendar: 'calendar',
     documents: 'documents',
     meetings: 'meetings',
+    telegram: 'telegram',
   };
   const logModule =
     params.chat.kind === 'tool' && params.chat.toolId
@@ -1524,3 +1775,607 @@ export async function analyzeUploadedMeeting(params: {
   store.saveDb();
   return meeting;
 }
+
+export async function analyzeTelegramGroupForTasks(
+  chatId: number,
+  options?: { onlyUnanalyzed?: boolean; sendProposalsToTelegram?: boolean },
+): Promise<SuggestedTask[]> {
+  const db = store.getDb();
+  const group = (db.telegramGroups || []).find((g) => g.chatId === chatId);
+  const allMessages = (db.telegramMessages || {})[String(chatId)] || [];
+  const candidates = (options?.onlyUnanalyzed
+    ? allMessages.filter((m) => !m.fromBot && !m.analyzedForTasks)
+    : allMessages.filter((m) => !m.fromBot)
+  ).slice(-30);
+
+  if (candidates.length === 0) {
+    return [];
+  }
+
+  const apiKey = store.getOpenAiKey();
+  if (!apiKey) {
+    throw new Error('Токен OpenAI не настроен для анализа переписки');
+  }
+
+  const client = createOpenAiClient(apiKey);
+  const model = resolveGatewayModelId(
+    db.settings.openaiModel || 'gpt-6-luna',
+    db.settings.openaiAvailableModels,
+  );
+  const started = Date.now();
+
+  let existingTodoistTitles: string[] = [];
+  if (store.getTodoistToken()) {
+    try {
+      const td = await fetchTodoistWorkspaceData();
+      existingTodoistTitles = td.tasks.map((t) => t.content);
+    } catch {
+      existingTodoistTitles = [];
+    }
+  }
+  const existingSuggestedTitles = db.suggestedTasks
+    .filter((s) => s.status !== 'dismissed')
+    .map((s) => s.title);
+
+  const formattedChat = candidates
+    .map(
+      (m) =>
+        `[msgId:${m.messageId} | ${m.createdAt.slice(0, 16)}] ${m.senderName}: ${m.text}`,
+    )
+    .join('\n');
+
+  const prompt = [
+    'Ты анализируешь переписку рабочей Telegram-группы. Найди конкретные поручения, договорённости и задачи, которые стоит добавить в трекер задач.',
+    `Текущая дата и ближайшие дни: ${buildWeekDatesHint()}.`,
+    'Верни строго JSON без markdown-обертки вида:',
+    '{',
+    '  "tasks": [',
+    '    {',
+    '      "title": "краткое понятное название задачи",',
+    '      "description": "подробное описание: кто, что должен сделать и контекст",',
+    '      "dueDate": "YYYY-MM-DD",',
+    '      "priority": 1..4,',
+    '      "suggestedProject": "Продукт|Финансы|Операционка|Пилоты B2B",',
+    '      "sourceMessageId": число_msgId_или_0,',
+    '      "duplicateWarning": "строка если похожа на уже существующую задачу, иначе пусто"',
+    '    }',
+    '  ]',
+    '}',
+    'Если в сообщениях нет явных поручений или задач (например просто приветствия, флуд, общие вопросы) — верни {"tasks": []}.',
+    'Приоритет: 4 — критичный/срочный, 3 — высокий, 2 — средний, 1 — обычный.',
+    `Уже существующие задачи в Todoist: ${JSON.stringify(existingTodoistTitles.slice(0, 40))}`,
+    `Уже предложенные задачи: ${JSON.stringify(existingSuggestedTitles.slice(0, 30))}`,
+    'НЕ предлагай повторно задачи, которые уже есть в списке существующих или предложенных.',
+  ].join('\n');
+
+  let raw = '{"tasks":[]}';
+  let pTok = 0;
+  let cTok = 0;
+
+  try {
+    try {
+      const resp = await client.chat.completions.create({
+        model,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: prompt },
+          {
+            role: 'user',
+            content: `Группа: ${group?.title || chatId}\n\nСообщения:\n${formattedChat.slice(0, 7000)}`,
+          },
+        ],
+      });
+      raw = resp.choices[0]?.message?.content || '{"tasks":[]}';
+      pTok = resp.usage?.prompt_tokens ?? 0;
+      cTok = resp.usage?.completion_tokens ?? 0;
+    } catch (chatErr) {
+      const status = (chatErr as { status?: number })?.status;
+      if (status !== 400 && status !== 404) throw chatErr;
+      try {
+        const resp = await client.chat.completions.create({
+          model,
+          messages: [
+            { role: 'system', content: prompt },
+            {
+              role: 'user',
+              content: `Группа: ${group?.title || chatId}\n\nСообщения:\n${formattedChat.slice(0, 6000)}`,
+            },
+          ],
+        });
+        raw = resp.choices[0]?.message?.content || '{"tasks":[]}';
+        pTok = resp.usage?.prompt_tokens ?? 0;
+        cTok = resp.usage?.completion_tokens ?? 0;
+      } catch (plainErr) {
+        const pStatus = (plainErr as { status?: number })?.status;
+        if (pStatus !== 400 && pStatus !== 404) throw plainErr;
+        const rResp = await client.responses.create({
+          model,
+          instructions: prompt.slice(0, 1800),
+          input: `Группа: ${group?.title || chatId}\n\nСообщения:\n${formattedChat.slice(0, 5000)}`,
+          max_output_tokens: 900,
+        });
+        raw = rResp.output_text || '{"tasks":[]}';
+        pTok = rResp.usage?.input_tokens ?? 0;
+        cTok = rResp.usage?.output_tokens ?? 0;
+      }
+    }
+
+    const cleaned = raw
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
+    const parsed = JSON.parse(cleaned) as {
+      tasks?: Array<{
+        title?: string;
+        description?: string;
+        dueDate?: string;
+        priority?: number;
+        suggestedProject?: string;
+        sourceMessageId?: number;
+        duplicateWarning?: string;
+      }>;
+    };
+
+    candidates.forEach((m) => {
+      m.analyzedForTasks = true;
+    });
+    store.saveDb();
+
+    const extracted = Array.isArray(parsed.tasks) ? parsed.tasks.slice(0, 5) : [];
+    const created: SuggestedTask[] = [];
+
+    for (const item of extracted) {
+      const title = (item.title || '').trim();
+      if (!title) continue;
+      if (
+        db.suggestedTasks.some(
+          (s) =>
+            s.status !== 'dismissed' &&
+            s.title.toLowerCase() === title.toLowerCase(),
+        )
+      ) {
+        continue;
+      }
+      const res = await proposeTaskToTelegram({
+        chatId,
+        title,
+        description: (item.description || '').trim(),
+        dueDate: (item.dueDate || '').trim(),
+        priority: ([1, 2, 3, 4].includes(Number(item.priority))
+          ? Number(item.priority)
+          : 3) as 1 | 2 | 3 | 4,
+        suggestedProject: item.suggestedProject,
+        sourceMessageId: item.sourceMessageId || undefined,
+        duplicateWarning: item.duplicateWarning || undefined,
+        sendToTelegram: options?.sendProposalsToTelegram !== false,
+      });
+      created.push(res.suggestedTask);
+    }
+
+    const costUsd = calculateCostUsd(model, pTok, cTok);
+    store.addLog({
+      module: 'telegram',
+      actionType: 'AI-анализ переписки Telegram',
+      decisionSummary: `Группа «${group?.title || chatId}»: найдено и предложено задач — ${created.length}`,
+      reasoningSummary: `Проанализировано сообщений: ${candidates.length}, добавлено предложений: ${created.length}.`,
+      toolsCalledRu: ['Чтение переписки Telegram', 'Анализ поручений', 'Предложение задач'],
+      status: 'success',
+      model,
+      promptTokens: pTok,
+      completionTokens: cTok,
+      totalTokens: pTok + cTok,
+      durationSec: roundDurationSec(Date.now() - started),
+      costUsd,
+    });
+
+    return created;
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    store.addLog({
+      module: 'telegram',
+      actionType: 'Ошибка AI-анализа Telegram',
+      decisionSummary: `Не удалось разобрать переписку «${group?.title || chatId}»`,
+      reasoningSummary: errMsg,
+      toolsCalledRu: ['AI-анализ Telegram'],
+      status: 'error',
+      model,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec: roundDurationSec(Date.now() - started),
+      costUsd: 0,
+    });
+    throw err;
+  }
+}
+
+export async function handleTelegramDirectBotMessage(
+  chatId: number,
+  incomingMsg: TelegramMessageItem,
+): Promise<void> {
+  const apiKey = store.getOpenAiKey();
+  if (!apiKey) {
+    await sendTelegramTextMessage({
+      chatId,
+      text: 'Токен OpenAI ещё не настроен в FocusDesk. Добавьте его в Настройках, чтобы бот мог выполнять команды.',
+      replyToMessageId: incomingMsg.messageId,
+    });
+    return;
+  }
+
+  const db = store.getDb();
+  const group = (db.telegramGroups || []).find((g) => g.chatId === chatId);
+  const model = resolveGatewayModelId(
+    db.settings.openaiModel || 'gpt-6-luna',
+    db.settings.openaiAvailableModels,
+  );
+  const client = createOpenAiClient(apiKey);
+  const started = Date.now();
+  const toolsCalledRu: string[] = [];
+  let pTok = 0;
+  let cTok = 0;
+
+  const recentHistory = getTelegramGroupMessages(chatId)
+    .slice(-10)
+    .filter((m) => m.id !== incomingMsg.id);
+
+  const botTools = AGENT_TOOLS.filter((t) =>
+    [
+      'search_knowledge_base',
+      'list_todoist_tasks',
+      'create_todoist_task',
+      'complete_todoist_task',
+      'list_suggested_tasks',
+      'manage_suggested_tasks',
+      'list_calendar_events',
+      'create_calendar_event',
+      'list_documents',
+      'list_meetings',
+      'list_telegram_groups',
+      'read_telegram_messages',
+      'propose_telegram_task',
+      'analyze_telegram_group',
+    ].includes(t.type === 'function' ? t.function.name : ''),
+  );
+
+  const systemPrompt = [
+    'Ты — AI-ассистент FocusDesk в Telegram.',
+    `Текущая дата и время (ISO): ${new Date().toISOString()}. Календарь ближайших дней: ${buildWeekDatesHint()}.`,
+    `Текущий чат Telegram: «${group?.title || chatId}» (chatId: ${chatId}).`,
+    'Правила:',
+    '1. Если пользователь просит создать/добавить задачу (например «Создай задачу подготовить отчёт к пятнице») — ОБЯЗАТЕЛЬНО вызови create_todoist_task с точным названием и вычисленной датой YYYY-MM-DD (используй календарь ближайших дней выше). После вызова инструмента кратко подтверди создание задачи.',
+    '2. Если пользователь просит предложить задачу на согласование с кнопками — вызови propose_telegram_task с текущим chat_id.',
+    '3. Если пользователь задаёт вопрос по перепискам Telegram, документам или совещаниям — обязательно используй search_knowledge_base или read_telegram_messages.',
+    '4. Отвечай кратко, по делу, на русском языке, без лишнего markdown-мусора.',
+  ].join('\n');
+
+  const messages: ChatCompletionMessageParam[] = [
+    { role: 'system', content: systemPrompt },
+    ...recentHistory.map(
+      (m): ChatCompletionMessageParam => ({
+        role: m.fromBot ? 'assistant' : 'user',
+        content: m.fromBot ? m.text : `${m.senderName}: ${m.text}`,
+      }),
+    ),
+    { role: 'user', content: `${incomingMsg.senderName}: ${incomingMsg.text}` },
+  ];
+
+  const runBotTool = async (fnName: string, args: Record<string, unknown>): Promise<unknown> => {
+    const labelRu = TOOL_LABELS_RU[fnName] || fnName;
+    if (!toolsCalledRu.includes(labelRu)) toolsCalledRu.push(labelRu);
+
+    try {
+      switch (fnName) {
+        case 'search_knowledge_base':
+          return await searchRagChunks(
+            String(args.query || ''),
+            Number(args.top_k || 6),
+            args.source_filter as 'document' | 'meeting' | 'calendar' | 'telegram' | undefined,
+          );
+        case 'list_todoist_tasks':
+          return await fetchTodoistWorkspaceData();
+        case 'create_todoist_task':
+          return {
+            task: await createTodoistTaskApi({
+              content: String(args.content),
+              description: args.description ? String(args.description) : undefined,
+              project_id: args.project_id ? String(args.project_id) : undefined,
+              priority: args.priority ? (Number(args.priority) as 1 | 2 | 3 | 4) : undefined,
+              due_date: args.due_date ? String(args.due_date) : undefined,
+            }),
+          };
+        case 'complete_todoist_task':
+          await toggleTodoistTaskApi(String(args.task_id), true);
+          return { ok: true };
+        case 'list_suggested_tasks':
+          return { tasks: db.suggestedTasks };
+        case 'manage_suggested_tasks': {
+          const targetKey = String(args.suggested_task_id || '').toLowerCase();
+          const match =
+            db.suggestedTasks.find((s) => s.id.toLowerCase() === targetKey) ||
+            db.suggestedTasks.find((s) => s.title.toLowerCase().includes(targetKey));
+          if (!match) return { error: 'Предложенная задача не найдена' };
+          if (args.action === 'dismiss') {
+            match.status = 'dismissed';
+            store.saveDb();
+            return { message: `Предложение «${match.title}» отклонено` };
+          }
+          const created = await createTodoistTaskApi({
+            content: match.title,
+            description: match.description,
+            priority: match.priority,
+            due_date: match.dueDate,
+          });
+          match.status = 'created';
+          match.createdTaskId = created.id;
+          store.saveDb();
+          return { message: `Задача «${match.title}» создана в Todoist`, created };
+        }
+        case 'list_calendar_events':
+          return {
+            events: await fetchGoogleCalendarEvents(
+              String(args.time_min),
+              String(args.time_max),
+            ),
+          };
+        case 'create_calendar_event':
+          return {
+            event: await createGoogleCalendarEventApi({
+              summary: String(args.summary),
+              description: args.description ? String(args.description) : undefined,
+              location: args.location ? String(args.location) : undefined,
+              start: String(args.start),
+              end: String(args.end),
+            }),
+          };
+        case 'list_documents':
+          return {
+            documents: db.documents.map((d) => ({
+              id: d.id,
+              title: d.title,
+              updatedAt: d.updatedAt,
+            })),
+          };
+        case 'list_meetings':
+          return {
+            meetings: db.meetings.map((m) => ({
+              id: m.id,
+              title: m.title,
+              summary: m.summary,
+            })),
+          };
+        case 'list_telegram_groups':
+          return { groups: listTelegramGroups() };
+        case 'read_telegram_messages':
+          return {
+            chatId: Number(args.chat_id) || chatId,
+            messages: getTelegramGroupMessages(Number(args.chat_id) || chatId).slice(
+              -(Number(args.limit) || 25),
+            ),
+          };
+        case 'propose_telegram_task':
+          return await proposeTaskToTelegram({
+            chatId: Number(args.chat_id) || chatId,
+            title: String(args.title || 'Задача'),
+            description: String(args.description || ''),
+            dueDate: String(args.due_date || ''),
+            priority: (Number(args.priority) || 3) as 1 | 2 | 3 | 4,
+            suggestedProject: args.suggested_project
+              ? String(args.suggested_project)
+              : undefined,
+            sendToTelegram: true,
+          });
+        case 'analyze_telegram_group':
+          return {
+            proposedTasks: await analyzeTelegramGroupForTasks(
+              Number(args.chat_id) || chatId,
+              { onlyUnanalyzed: false, sendProposalsToTelegram: true },
+            ),
+          };
+        default:
+          return { error: `Неизвестный инструмент: ${fnName}` };
+      }
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  let replyText = '';
+  let useResponses = false;
+
+  for (let iter = 0; iter < 5; iter++) {
+    let resp: ChatCompletion;
+    try {
+      resp = await client.chat.completions.create({
+        model,
+        messages,
+        tools: botTools,
+        tool_choice: 'auto',
+      });
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (iter === 0 && (status === 400 || status === 404)) {
+        useResponses = true;
+        break;
+      }
+      throw err;
+    }
+
+    pTok += resp.usage?.prompt_tokens ?? 0;
+    cTok += resp.usage?.completion_tokens ?? 0;
+    const msg = resp.choices[0]?.message;
+    if (!msg) break;
+
+    if (msg.tool_calls && msg.tool_calls.length > 0) {
+      messages.push({
+        role: 'assistant',
+        content: msg.content || '',
+        tool_calls: msg.tool_calls,
+      });
+      for (const tc of msg.tool_calls) {
+        if (tc.type !== 'function') continue;
+        let parsedArgs: Record<string, unknown> = {};
+        try {
+          parsedArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
+        } catch {
+          parsedArgs = {};
+        }
+        const toolOut = await runBotTool(tc.function.name, parsedArgs);
+        messages.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: JSON.stringify(toolOut),
+        });
+      }
+      continue;
+    }
+
+    replyText = (msg.content || '').trim();
+    break;
+  }
+
+  if (useResponses) {
+    const compactBotTools = [
+      {
+        type: 'function' as const,
+        name: 'productivity_actions',
+        description:
+          'Задачи Todoist (list_tasks, create_task, complete_task) и база знаний (search_rag).',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['list_tasks', 'create_task', 'complete_task', 'search_rag'],
+            },
+            title: { type: 'string' },
+            description: { type: 'string' },
+            due_date: { type: 'string' },
+            priority: { type: 'number' },
+            id: { type: 'string' },
+            query: { type: 'string' },
+          },
+          required: ['action'],
+          additionalProperties: false,
+        },
+        strict: false,
+      },
+      {
+        type: 'function' as const,
+        name: 'telegram_actions',
+        description: 'propose_task, analyze_group, read_messages',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['propose_task', 'analyze_group', 'read_messages'],
+            },
+            chat_id: { type: 'number' },
+            title: { type: 'string' },
+            description: { type: 'string' },
+            due_date: { type: 'string' },
+            priority: { type: 'number' },
+          },
+          required: ['action'],
+          additionalProperties: false,
+        },
+        strict: false,
+      },
+    ];
+
+    const inputItems: Array<Record<string, unknown>> = [
+      ...recentHistory.slice(-6).map((m) => ({
+        role: m.fromBot ? 'assistant' : 'user',
+        content: m.text.slice(0, 1000),
+      })),
+      { role: 'user', content: `${incomingMsg.senderName}: ${incomingMsg.text}` },
+    ];
+
+    for (let iter = 0; iter < 4; iter++) {
+      const rResp = await client.responses.create({
+        model,
+        instructions: systemPrompt.slice(0, 1800),
+        input: inputItems as unknown as Parameters<typeof client.responses.create>[0]['input'],
+        tools: compactBotTools as unknown as Parameters<typeof client.responses.create>[0]['tools'],
+        tool_choice: 'auto',
+        max_output_tokens: 700,
+      });
+      pTok += rResp.usage?.input_tokens ?? 0;
+      cTok += rResp.usage?.output_tokens ?? 0;
+      const outputs = (rResp.output || []) as Array<{
+        type: string;
+        call_id?: string;
+        name?: string;
+        arguments?: string;
+      }>;
+      const fnCalls = outputs.filter((o) => o.type === 'function_call');
+      if (fnCalls.length === 0) {
+        replyText = (rResp.output_text || '').trim();
+        break;
+      }
+      for (const fc of fnCalls) {
+        const callId = fc.call_id || `call_${crypto.randomUUID().slice(0, 6)}`;
+        let parsedArgs: Record<string, unknown> = {};
+        try {
+          parsedArgs = fc.arguments ? JSON.parse(fc.arguments) : {};
+        } catch {
+          parsedArgs = {};
+        }
+        inputItems.push({
+          type: 'function_call',
+          call_id: callId,
+          name: fc.name,
+          arguments: fc.arguments || '{}',
+        });
+        const act = String(parsedArgs.action || '');
+        const fnMap: Record<string, string> = {
+          list_tasks: 'list_todoist_tasks',
+          create_task: 'create_todoist_task',
+          complete_task: 'complete_todoist_task',
+          search_rag: 'search_knowledge_base',
+          propose_task: 'propose_telegram_task',
+          analyze_group: 'analyze_telegram_group',
+          read_messages: 'read_telegram_messages',
+        };
+        const toolOut = await runBotTool(fnMap[act] || 'list_todoist_tasks', {
+          ...parsedArgs,
+          content: parsedArgs.title,
+          task_id: parsedArgs.id,
+        });
+        inputItems.push({
+          type: 'function_call_output',
+          call_id: callId,
+          output: JSON.stringify(toolOut).slice(0, 3000),
+        });
+      }
+    }
+  }
+
+  if (!replyText) {
+    replyText = 'Готово.';
+  }
+
+  await sendTelegramTextMessage({
+    chatId,
+    text: replyText,
+    replyToMessageId: incomingMsg.messageId,
+  });
+
+  store.addLog({
+    module: 'telegram',
+    actionType: 'Команда Telegram-боту',
+    decisionSummary: `${incomingMsg.senderName}: «${incomingMsg.text.slice(0, 80)}» → ${replyText.slice(0, 80)}`,
+    reasoningSummary: `Бот обработал обращение в Telegram (${group?.title || chatId}).`,
+    toolsCalledRu: toolsCalledRu.length > 0 ? toolsCalledRu : ['Ответ бота Telegram'],
+    status: 'success',
+    model,
+    promptTokens: pTok,
+    completionTokens: cTok,
+    totalTokens: pTok + cTok,
+    durationSec: roundDurationSec(Date.now() - started),
+    costUsd: calculateCostUsd(model, pTok, cTok),
+  });
+}
+

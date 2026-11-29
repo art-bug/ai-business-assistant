@@ -24,6 +24,7 @@ const MODULE_LABELS: Record<DecisionCostLogEntry['module'], string> = {
   calendar: 'Календарь',
   documents: 'Документы',
   meetings: 'Совещания',
+  telegram: 'Telegram',
   rag: 'RAG',
   settings: 'Настройки',
   system: 'Система',

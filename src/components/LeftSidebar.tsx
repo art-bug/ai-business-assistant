@@ -7,6 +7,7 @@ import {
   MoreVertical,
   Pencil,
   Plus,
+  Send,
   Settings,
   Trash2,
   Users,
@@ -42,6 +43,7 @@ const TOOL_ITEMS: Array<{ id: ToolContextId; icon: typeof CheckSquare }> = [
   { id: 'calendar', icon: CalendarDays },
   { id: 'documents', icon: FileText },
   { id: 'meetings', icon: Users },
+  { id: 'telegram', icon: Send },
 ];
 
 export function LeftSidebar({

@@ -1,6 +1,6 @@
 export type Language = 'ru' | 'en';
 export type ThemeMode = 'light' | 'dark';
-export type ToolContextId = 'tasks' | 'calendar' | 'documents' | 'meetings';
+export type ToolContextId = 'tasks' | 'calendar' | 'documents' | 'meetings' | 'telegram';
 export type ActiveViewMode = 'workspace' | 'admin' | 'settings';
 export type LeftTab = 'chats' | 'tools';
 export type DialogModelId =
@@ -138,6 +138,10 @@ export interface SuggestedTask {
   status: 'pending' | 'created' | 'dismissed';
   duplicateWarning?: string;
   createdTaskId?: string;
+  sourceType?: 'meeting' | 'telegram';
+  telegramChatId?: number;
+  telegramMessageId?: number;
+  telegramBotMessageId?: number;
 }
 
 export interface CalendarAttendee {
@@ -176,7 +180,7 @@ export interface DocumentItem {
 
 export interface RagChunk {
   id: string;
-  sourceType: 'document' | 'meeting' | 'calendar';
+  sourceType: 'document' | 'meeting' | 'calendar' | 'telegram';
   sourceId: string;
   sourceTitle: string;
   chunkIndex: number;
@@ -188,7 +192,7 @@ export interface RagChunk {
 
 export interface RagSearchHit {
   id: string;
-  sourceType: 'document' | 'meeting' | 'calendar';
+  sourceType: 'document' | 'meeting' | 'calendar' | 'telegram';
   sourceId: string;
   sourceTitle: string;
   chunkIndex: number;
@@ -224,7 +228,16 @@ export interface MeetingItem {
 export interface DecisionCostLogEntry {
   id: string;
   timestamp: string;
-  module: 'chat' | 'tasks' | 'calendar' | 'documents' | 'meetings' | 'rag' | 'settings' | 'system';
+  module:
+    | 'chat'
+    | 'tasks'
+    | 'calendar'
+    | 'documents'
+    | 'meetings'
+    | 'telegram'
+    | 'rag'
+    | 'settings'
+    | 'system';
   actionType: string;
   decisionSummary: string;
   reasoningSummary: string;
@@ -238,6 +251,31 @@ export interface DecisionCostLogEntry {
   costUsd: number;
   costRub: number;
   details?: string;
+}
+
+export interface TelegramGroup {
+  chatId: number;
+  title: string;
+  username?: string;
+  type: 'private' | 'group' | 'supergroup' | 'channel';
+  discoveredAt: string;
+  lastMessageAt?: string;
+  lastMessagePreview?: string;
+  messageCount: number;
+  indexedChunkCount: number;
+}
+
+export interface TelegramMessageItem {
+  id: string;
+  chatId: number;
+  messageId: number;
+  senderName: string;
+  senderUsername?: string;
+  fromBot: boolean;
+  text: string;
+  createdAt: string;
+  analyzedForTasks?: boolean;
+  linkedSuggestedTaskId?: string;
 }
 
 export interface NemotronStatus {
@@ -270,6 +308,11 @@ export interface SettingsStatus {
   hasTodoistToken: boolean;
   todoistVerified: boolean;
   todoistVerifyMessage: string;
+  telegramBotName: string;
+  telegramBotUsername: string;
+  hasTelegramToken: boolean;
+  telegramVerified: boolean;
+  telegramVerifyMessage: string;
   googleClientId: string;
   hasGoogleClientSecret: boolean;
   googleRedirectUri: string;
