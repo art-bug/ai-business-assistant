@@ -25,12 +25,20 @@ import {
   validateOpenAiBaseUrl,
   verifyGoogleCalendarConnection,
   verifyOpenAiEcho,
+  verifyWhisperOpenAiToken,
 } from './server/integrations.ts';
 import { extractTextFromUploadedFile } from './server/parsers.ts';
 import { convertUsdToRub, roundDurationSec } from './server/pricing.ts';
 import { indexContentIntoRag, searchRagChunks } from './server/rag.ts';
+import { getNemotronStatus, startNemotronDownload } from './server/nemotron.ts';
 import { encryptSecret, store } from './server/storage.ts';
-import type { ChatMessage, ChatSession, DocumentItem } from './src/types.ts';
+import { isDialogModelId, isEchoCheckModelId, isReasoningEffort } from './src/models.ts';
+import type {
+  ChatMessage,
+  ChatSession,
+  DocumentItem,
+  ReasoningEffort,
+} from './src/types.ts';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -116,10 +124,10 @@ async function startServer() {
       return;
     }
 
-    if (typeof openaiModel === 'string' && openaiModel.trim()) {
+    if (typeof openaiModel === 'string' && isDialogModelId(openaiModel.trim())) {
       db.settings.openaiModel = openaiModel.trim();
     }
-    if (typeof openaiCheckModel === 'string' && openaiCheckModel.trim()) {
+    if (typeof openaiCheckModel === 'string' && isEchoCheckModelId(openaiCheckModel.trim())) {
       db.settings.openaiCheckModel = openaiCheckModel.trim();
     }
     store.saveDb();
@@ -172,7 +180,7 @@ async function startServer() {
       if (typeof apiKey === 'string' && apiKey.trim()) {
         db.settings.secrets.openaiApiKeyEnc = encryptSecret(apiKey.trim());
       }
-      if (typeof checkModel === 'string' && checkModel.trim()) {
+      if (typeof checkModel === 'string' && isEchoCheckModelId(checkModel.trim())) {
         db.settings.openaiCheckModel = checkModel.trim();
       }
       if (typeof mcpAuthToken === 'string' && mcpAuthToken.trim()) {
@@ -199,7 +207,10 @@ async function startServer() {
       res.status(400).json({ ok: false, message: 'Введите токен OpenAI' });
       return;
     }
-    const modelToVerify = db.settings.openaiCheckModel || 'gpt-6-luna';
+    const modelToVerify = isEchoCheckModelId(db.settings.openaiCheckModel)
+      ? db.settings.openaiCheckModel
+      : 'gpt-6-luna';
+    db.settings.openaiCheckModel = modelToVerify;
     const baseUrlToUse = store.getOpenAiBaseUrl();
     const result = await verifyOpenAiEcho(keyToUse, modelToVerify, baseUrlToUse);
 
@@ -231,6 +242,90 @@ async function startServer() {
       ...result,
       ok: result.ok && mcpOk,
       message: db.settings.openaiVerifyMessage,
+      settings: store.getPublicSettingsStatus(),
+    });
+  });
+
+  app.post('/api/settings/stt', (req, res) => {
+    const { sttProvider, sttApiKey } = req.body as {
+      sttProvider?: string;
+      sttApiKey?: string;
+    };
+    const db = store.getDb();
+    if (sttProvider === 'nemotron' || sttProvider === 'openai_whisper') {
+      db.settings.sttProvider = sttProvider;
+    }
+    if (typeof sttApiKey === 'string' && sttApiKey.trim()) {
+      db.settings.secrets.sttOpenaiApiKeyEnc = encryptSecret(sttApiKey.trim());
+      db.settings.sttOpenaiVerified = false;
+      db.settings.sttOpenaiVerifyMessage = 'Токен сохранён, ожидает проверки';
+    }
+    store.saveDb();
+    store.addLog({
+      module: 'settings',
+      actionType: 'Настройка серверной речи (STT)',
+      decisionSummary: `Выбран движок речи: ${
+        db.settings.sttProvider === 'openai_whisper' ? 'OpenAI Whisper' : 'NVIDIA Nemotron'
+      }`,
+      reasoningSummary: 'Параметры серверной расшифровки речи сохранены.',
+      toolsCalledRu: ['Сохранение настроек'],
+      status: 'info',
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec: 0.1,
+      costUsd: 0,
+    });
+    res.json({ settings: store.getPublicSettingsStatus() });
+  });
+
+  app.post('/api/settings/stt/verify', async (req, res) => {
+    const { sttApiKey } = req.body as { sttApiKey?: string };
+    const db = store.getDb();
+    if (typeof sttApiKey === 'string' && sttApiKey.trim()) {
+      db.settings.secrets.sttOpenaiApiKeyEnc = encryptSecret(sttApiKey.trim());
+    }
+    const result = await verifyWhisperOpenAiToken();
+    db.settings.sttOpenaiVerified = result.ok;
+    db.settings.sttOpenaiVerifyMessage = result.message;
+    store.saveDb();
+    res.status(result.ok ? 200 : 400).json({
+      ...result,
+      settings: store.getPublicSettingsStatus(),
+    });
+  });
+
+  app.get('/api/settings/stt/nemotron/status', (_req, res) => {
+    res.json({
+      nemotronStatus: getNemotronStatus(),
+      settings: store.getPublicSettingsStatus(),
+    });
+  });
+
+  app.post('/api/settings/stt/nemotron/download', (_req, res) => {
+    const nemotronStatus = startNemotronDownload((ok, message) => {
+      store.addLog({
+        module: 'settings',
+        actionType: ok
+          ? 'Установка локальной модели Nemotron'
+          : 'Ошибка загрузки Nemotron',
+        decisionSummary: ok
+          ? message
+          : 'Не удалось скачать модель NVIDIA Nemotron',
+        reasoningSummary: ok
+          ? 'Файлы ONNX сохранены на сервере в data/models.'
+          : message,
+        toolsCalledRu: ['Загрузка NVIDIA Nemotron'],
+        status: ok ? 'success' : 'error',
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        durationSec: 0.1,
+        costUsd: 0,
+      });
+    });
+    res.json({
+      nemotronStatus,
       settings: store.getPublicSettingsStatus(),
     });
   });
@@ -453,7 +548,12 @@ async function startServer() {
   });
 
   app.post('/api/chats/:id/messages', async (req, res) => {
-    const { text, language } = req.body as { text?: string; language?: 'ru' | 'en' };
+    const { text, language, model, reasoningEffort } = req.body as {
+      text?: string;
+      language?: 'ru' | 'en';
+      model?: string;
+      reasoningEffort?: ReasoningEffort;
+    };
     const db = store.getDb();
     const chat = db.chats.find((c) => c.id === req.params.id);
     if (!chat) {
@@ -464,6 +564,13 @@ async function startServer() {
     if (!cleanText) {
       res.status(400).json({ error: 'Пустое сообщение' });
       return;
+    }
+
+    if (typeof model === 'string' && isDialogModelId(model.trim())) {
+      db.settings.openaiModel = model.trim();
+    }
+    if (isReasoningEffort(reasoningEffort)) {
+      db.settings.reasoningEffort = reasoningEffort;
     }
 
     if (!db.messages[chat.id]) db.messages[chat.id] = [];
@@ -482,6 +589,8 @@ async function startServer() {
         chat,
         userText: cleanText,
         language: language === 'en' ? 'en' : 'ru',
+        model: typeof model === 'string' ? model.trim() : undefined,
+        reasoningEffort: isReasoningEffort(reasoningEffort) ? reasoningEffort : undefined,
       });
       db.messages[chat.id].push(result.assistantMessage);
       chat.updatedAt = new Date().toISOString();

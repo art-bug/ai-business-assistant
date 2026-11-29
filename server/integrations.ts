@@ -5,6 +5,7 @@ import {
   calculateWhisperCostUsd,
   roundDurationSec,
 } from './pricing.ts';
+import { isLocalNemotronInstalled, transcribeWithLocalNemotron } from './nemotron.ts';
 import { encryptSecret, store } from './storage.ts';
 
 const TODOIST_BASE = 'https://api.todoist.com/api/v1';
@@ -209,6 +210,62 @@ export async function verifyOpenAiEcho(
   }
 }
 
+export async function verifyWhisperOpenAiToken(
+  apiKeyOverride?: string,
+): Promise<{ ok: boolean; message: string; durationSec: number }> {
+  const started = Date.now();
+  const apiKey = (apiKeyOverride || store.getSttOpenAiKey()).trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      message: 'Введите токен OpenAI для Whisper',
+      durationSec: 0,
+    };
+  }
+  const client = createOpenAiClient(apiKey, DEFAULT_OPENAI_BASE_URL);
+  try {
+    await client.models.retrieve('whisper-1');
+    const durationSec = roundDurationSec(Date.now() - started);
+    store.addLog({
+      module: 'settings',
+      actionType: 'Проверка токена OpenAI Whisper (STT)',
+      decisionSummary: 'Токен OpenAI для модели whisper-1 подтверждён',
+      reasoningSummary: 'Проверен доступ к модели whisper-1 на api.openai.com.',
+      toolsCalledRu: ['Проверка доступа OpenAI Whisper'],
+      status: 'success',
+      model: 'whisper-1',
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec,
+      costUsd: 0,
+    });
+    return {
+      ok: true,
+      message: 'Токен OpenAI подтверждён, модель whisper-1 доступна',
+      durationSec,
+    };
+  } catch (err) {
+    const durationSec = roundDurationSec(Date.now() - started);
+    const errMsg = err instanceof Error ? err.message : String(err);
+    store.addLog({
+      module: 'settings',
+      actionType: 'Проверка токена OpenAI Whisper (STT)',
+      decisionSummary: 'Ошибка проверки токена OpenAI Whisper',
+      reasoningSummary: errMsg,
+      toolsCalledRu: ['Проверка доступа OpenAI Whisper'],
+      status: 'error',
+      model: 'whisper-1',
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec,
+      costUsd: 0,
+    });
+    return { ok: false, message: errMsg, durationSec };
+  }
+}
+
 export async function transcribeAudioWithOpenAi(
   buffer: Buffer,
   fileName: string,
@@ -219,53 +276,117 @@ export async function transcribeAudioWithOpenAi(
   audioDurationSec: number;
   costUsd: number;
 }> {
-  const apiKey = store.getOpenAiKey();
-  if (!apiKey) {
-    throw new Error(
-      'Токен OpenAI не настроен. Укажите его в разделе «Настройки» для серверной расшифровки аудио и видео.',
+  const db = store.getDb();
+  const sttProvider = db.settings.sttProvider === 'openai_whisper' ? 'openai_whisper' : 'nemotron';
+  const started = Date.now();
+
+  if (sttProvider === 'nemotron' && isLocalNemotronInstalled()) {
+    const localRes = await transcribeWithLocalNemotron(buffer, fileName);
+    const durationSec = roundDurationSec(Date.now() - started);
+    store.addLog({
+      module: 'meetings',
+      actionType: 'Локальная транскрибация (NVIDIA Nemotron)',
+      decisionSummary: `Расшифрован файл «${fileName}» (${localRes.text.length} симв.)`,
+      reasoningSummary: `Выполнена локальная расшифровка через NVIDIA Nemotron 3.5 ASR (длительность записи ~${localRes.audioDurationSec} с).`,
+      toolsCalledRu: ['Локальная транскрибация (NVIDIA Nemotron)'],
+      status: 'success',
+      model: 'nemotron-3.5-asr-0.6b-int8',
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec,
+      costUsd: 0,
+    });
+    return {
+      text: localRes.text,
+      durationSec,
+      audioDurationSec: localRes.audioDurationSec,
+      costUsd: 0,
+    };
+  }
+
+  let client: OpenAI;
+  let candidates: string[];
+
+  if (sttProvider === 'openai_whisper') {
+    const dedicatedKey = store.getDedicatedSttOpenAiKey();
+    const keyToUse = dedicatedKey || store.getOpenAiKey();
+    if (!keyToUse) {
+      throw new Error(
+        'Токен OpenAI для Whisper не настроен. Укажите его в разделе «Настройки -> Серверная речь».',
+      );
+    }
+    client = dedicatedKey
+      ? createOpenAiClient(dedicatedKey, DEFAULT_OPENAI_BASE_URL)
+      : createOpenAiClient(keyToUse);
+    candidates = ['whisper-1', 'gpt-transcribe'];
+  } else {
+    const apiKey = store.getOpenAiKey();
+    if (!apiKey) {
+      throw new Error(
+        'Модель NVIDIA Nemotron не установлена локально. Нажмите «Скачать Nemotron» в разделе «Настройки -> Серверная речь (STT)».',
+      );
+    }
+    client = createOpenAiClient(apiKey);
+    const available = db.settings.openaiAvailableModels || [];
+    const discoveredNemotron = available.filter((id) =>
+      /(nemotron|parakeet|canary)/i.test(id),
+    );
+    candidates = Array.from(
+      new Set([
+        ...discoveredNemotron,
+        'nvidia/nemotron-speech',
+        'nemotron',
+        'gpt-transcribe',
+        'whisper-1',
+      ]),
     );
   }
-  const started = Date.now();
-  const client = createOpenAiClient(apiKey);
-  const file = await toFile(buffer, fileName || 'audio.webm', {
-    type: mimeType || 'audio/webm',
-  });
 
-  let resp: { text?: string; duration?: number };
-  let usedModel = 'whisper-1';
-  try {
-    resp = (await client.audio.transcriptions.create({
-      file,
-      model: 'whisper-1',
-      response_format: 'verbose_json',
-    })) as unknown as { text?: string; duration?: number };
-  } catch (firstErr) {
-    const status = (firstErr as { status?: number })?.status;
-    if (status !== 400 && status !== 404) {
-      throw firstErr;
+  let resp: { text?: string; duration?: number } | null = null;
+  let usedModel = candidates[0];
+  let lastError: unknown = null;
+
+  for (const candidateModel of candidates) {
+    try {
+      const file = await toFile(buffer, fileName || 'audio.webm', {
+        type: mimeType || 'audio/webm',
+      });
+      usedModel = candidateModel;
+      resp = (await client.audio.transcriptions.create({
+        file,
+        model: candidateModel,
+        response_format: candidateModel === 'whisper-1' ? 'verbose_json' : 'json',
+      })) as unknown as { text?: string; duration?: number };
+      lastError = null;
+      break;
+    } catch (err) {
+      lastError = err;
+      const status = (err as { status?: number })?.status;
+      if (status !== 400 && status !== 404) {
+        throw err;
+      }
     }
-    const retryFile = await toFile(buffer, fileName || 'audio.wav', {
-      type: mimeType || 'audio/wav',
-    });
-    usedModel = 'gpt-transcribe';
-    resp = (await client.audio.transcriptions.create({
-      file: retryFile,
-      model: 'gpt-transcribe',
-      response_format: 'json',
-    })) as unknown as { text?: string; duration?: number };
+  }
+
+  if (!resp) {
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('Не удалось выполнить серверную транскрибацию аудио');
   }
 
   const durationSec = roundDurationSec(Date.now() - started);
   const audioDurationSec = Number(resp.duration ?? 15);
   const costUsd = calculateWhisperCostUsd(audioDurationSec);
   const text = (resp.text || '').trim();
+  const providerLabel = sttProvider === 'openai_whisper' ? 'OpenAI Whisper' : 'NVIDIA Nemotron';
 
   store.addLog({
     module: 'meetings',
-    actionType: 'Серверная транскрибация аудио/видео',
+    actionType: `Серверная транскрибация (${providerLabel})`,
     decisionSummary: `Расшифрован файл «${fileName}» (${text.length} симв.)`,
-    reasoningSummary: `Выполнена серверная расшифровка через ${usedModel} (длительность записи ~${Math.round(audioDurationSec)} с).`,
-    toolsCalledRu: ['Транскрибация речи (STT)'],
+    reasoningSummary: `Выполнена серверная расшифровка через ${providerLabel} / ${usedModel} (длительность записи ~${Math.round(audioDurationSec)} с).`,
+    toolsCalledRu: [`Транскрибация речи (${providerLabel})`],
     status: 'success',
     model: usedModel,
     promptTokens: 0,

@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import type {
+  ChatCompletion,
+  ChatCompletionCreateParamsNonStreaming,
   ChatCompletionMessageParam,
   ChatCompletionTool,
 } from 'openai/resources/chat/completions';
@@ -9,10 +11,12 @@ import type {
   DocumentItem,
   InteractiveFormSpec,
   MeetingItem,
+  ReasoningEffort,
   ReasoningStep,
   SuggestedTask,
   WorkspaceArtifact,
 } from '../src/types.ts';
+import { getReasoningLabel, isReasoningEffort } from '../src/models.ts';
 import {
   createGoogleCalendarEventApi,
   createOpenAiClient,
@@ -363,10 +367,22 @@ function summarizeToolOutcomeRu(toolName: string, result: unknown): string {
   }
 }
 
+function resolveGatewayModelId(requested: string, availableModels?: string[]): string {
+  const clean = requested.trim();
+  if (!availableModels || availableModels.length === 0) return clean;
+  if (availableModels.includes(clean)) return clean;
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const target = norm(clean);
+  const found = availableModels.find((m) => norm(m) === target);
+  return found || clean;
+}
+
 export async function runAgentTurn(params: {
   chat: ChatSession;
   userText: string;
   language: 'ru' | 'en';
+  model?: string;
+  reasoningEffort?: ReasoningEffort;
 }): Promise<{
   assistantMessage: ChatMessage;
   updatedTitle?: string;
@@ -374,7 +390,13 @@ export async function runAgentTurn(params: {
 }> {
   const apiKey = store.getOpenAiKey();
   const db = store.getDb();
-  const model = db.settings.openaiModel || 'gpt-4o';
+  const requestedModel = (params.model || db.settings.openaiModel || 'gpt-6-luna').trim();
+  const model = resolveGatewayModelId(requestedModel, db.settings.openaiAvailableModels);
+  const reasoningEffort: ReasoningEffort = isReasoningEffort(params.reasoningEffort)
+    ? params.reasoningEffort
+    : isReasoningEffort(db.settings.reasoningEffort)
+      ? db.settings.reasoningEffort
+      : 'medium';
   const started = Date.now();
 
   if (!apiKey) {
@@ -407,6 +429,7 @@ export async function runAgentTurn(params: {
         costUsd: 0,
         costRub: 0,
         model,
+        reasoningEffort,
       },
     };
     return { assistantMessage: noKeyMsg, mutatedState: false };
@@ -894,14 +917,29 @@ export async function runAgentTurn(params: {
     ];
 
     for (let iter = 0; iter < 5; iter++) {
-      const resp = await client.responses.create({
-        model,
-        instructions: systemPrompt.slice(0, 1800),
-        input: inputItems as unknown as Parameters<typeof client.responses.create>[0]['input'],
-        tools: compactTools as unknown as Parameters<typeof client.responses.create>[0]['tools'],
-        tool_choice: 'auto',
-        max_output_tokens: 1024,
-      });
+      let resp;
+      try {
+        resp = await client.responses.create({
+          model,
+          instructions: systemPrompt.slice(0, 1800),
+          input: inputItems as unknown as Parameters<typeof client.responses.create>[0]['input'],
+          tools: compactTools as unknown as Parameters<typeof client.responses.create>[0]['tools'],
+          tool_choice: 'auto',
+          reasoning: { effort: reasoningEffort === 'xhigh' ? 'high' : reasoningEffort },
+          max_output_tokens: 1024,
+        });
+      } catch (rErr) {
+        const rStatus = (rErr as { status?: number })?.status;
+        if (rStatus !== 400 && rStatus !== 404) throw rErr;
+        resp = await client.responses.create({
+          model,
+          instructions: systemPrompt.slice(0, 1800),
+          input: inputItems as unknown as Parameters<typeof client.responses.create>[0]['input'],
+          tools: compactTools as unknown as Parameters<typeof client.responses.create>[0]['tools'],
+          tool_choice: 'auto',
+          max_output_tokens: 1024,
+        });
+      }
 
       totalPromptTokens += resp.usage?.input_tokens ?? 0;
       totalCompletionTokens += resp.usage?.output_tokens ?? 0;
@@ -1006,24 +1044,50 @@ export async function runAgentTurn(params: {
   };
 
   let usedResponsesFallback = false;
+  let allowReasoningParam = true;
   const maxIterations = 6;
   for (let iter = 0; iter < maxIterations; iter++) {
-    let resp;
+    let resp: ChatCompletion;
     try {
-      resp = await client.chat.completions.create({
+      const chatPayload: ChatCompletionCreateParamsNonStreaming & {
+        reasoning_effort?: ReasoningEffort;
+      } = {
         model,
         messages: openAiMessages,
         tools: activeTools,
         tool_choice: 'auto',
-      });
+      };
+      if (allowReasoningParam) {
+        chatPayload.reasoning_effort = reasoningEffort;
+      }
+      resp = await client.chat.completions.create(chatPayload);
     } catch (chatErr) {
       const status = (chatErr as { status?: number })?.status;
-      if (iter === 0 && (status === 400 || status === 404)) {
+      if (allowReasoningParam && status === 400) {
+        allowReasoningParam = false;
+        try {
+          resp = await client.chat.completions.create({
+            model,
+            messages: openAiMessages,
+            tools: activeTools,
+            tool_choice: 'auto',
+          });
+        } catch (retryErr) {
+          const retryStatus = (retryErr as { status?: number })?.status;
+          if (iter === 0 && (retryStatus === 400 || retryStatus === 404)) {
+            usedResponsesFallback = true;
+            await runViaResponsesApi();
+            break;
+          }
+          throw retryErr;
+        }
+      } else if (iter === 0 && (status === 400 || status === 404)) {
         usedResponsesFallback = true;
         await runViaResponsesApi();
         break;
+      } else {
+        throw chatErr;
       }
-      throw chatErr;
     }
 
     totalPromptTokens += resp.usage?.prompt_tokens ?? 0;
@@ -1145,6 +1209,7 @@ export async function runAgentTurn(params: {
       costUsd,
       costRub,
       model,
+      reasoningEffort,
     },
   };
 
@@ -1163,7 +1228,7 @@ export async function runAgentTurn(params: {
     module: logModule,
     actionType: `Диалог (${params.chat.title})`,
     decisionSummary: finalReplyText.slice(0, 140),
-    reasoningSummary: reasoningSteps.map((s) => `${s.stepTitle}: ${s.outcome || s.thought}`).join(' | '),
+    reasoningSummary: `Ризонинг: ${getReasoningLabel(reasoningEffort, 'ru')}. ${reasoningSteps.map((s) => `${s.stepTitle}: ${s.outcome || s.thought}`).join(' | ')}`,
     toolsCalledRu: toolsCalledRu.length > 0 ? toolsCalledRu : ['Прямой ответ ассистента'],
     status: 'success',
     model,

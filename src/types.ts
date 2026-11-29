@@ -3,6 +3,16 @@ export type ThemeMode = 'light' | 'dark';
 export type ToolContextId = 'tasks' | 'calendar' | 'documents' | 'meetings';
 export type ActiveViewMode = 'workspace' | 'admin' | 'settings';
 export type LeftTab = 'chats' | 'tools';
+export type DialogModelId =
+  | 'gpt-6-luna'
+  | 'gpt-6-terra'
+  | 'gpt-6-sol'
+  | 'gpt-6.2-luna'
+  | 'gpt-6.2-terra'
+  | 'gpt-6.2-sol';
+export type EchoCheckModelId = 'gpt-6-luna' | 'gpt-6.2-luna';
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
+export type SttProvider = 'nemotron' | 'openai_whisper';
 
 export interface ReasoningStep {
   id: string;
@@ -65,6 +75,7 @@ export interface MessageMetrics {
   costUsd: number;
   costRub: number;
   model: string;
+  reasoningEffort?: ReasoningEffort;
 }
 
 export interface ChatMessage {
@@ -229,11 +240,28 @@ export interface DecisionCostLogEntry {
   details?: string;
 }
 
+export interface NemotronStatus {
+  installed: boolean;
+  downloading: boolean;
+  progressPercent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  currentFile: string;
+  error: string;
+  modelLabel: string;
+}
+
 export interface SettingsStatus {
   hasOpenaiKey: boolean;
   openaiBaseUrl: string;
   openaiModel: string;
   openaiCheckModel: string;
+  reasoningEffort: ReasoningEffort;
+  sttProvider: SttProvider;
+  hasSttOpenaiKey: boolean;
+  sttOpenaiVerified: boolean;
+  sttOpenaiVerifyMessage: string;
+  nemotronStatus?: NemotronStatus;
   availableModels: string[];
   openaiMcpServerUrl: string;
   hasMcpAuthToken: boolean;

@@ -11,15 +11,18 @@ import { GeneralArtifactsView } from './components/workspaces/GeneralArtifactsVi
 import { MeetingsWorkspace } from './components/workspaces/MeetingsWorkspace';
 import { TasksWorkspace } from './components/workspaces/TasksWorkspace';
 import { I18N } from './i18n';
+import { isDialogModelId, isReasoningEffort } from './models';
 import type {
   ActiveViewMode,
   ChatMessage,
   ChatSession,
   DecisionCostLogEntry,
+  DialogModelId,
   DocumentItem,
   Language,
   LeftTab,
   MeetingItem,
+  ReasoningEffort,
   SettingsStatus,
   SuggestedTask,
   ThemeMode,
@@ -63,6 +66,10 @@ export default function App() {
   const [ragChunkCount, setRagChunkCount] = useState(0);
   const [sending, setSending] = useState(false);
   const [workspaceRefreshSignal, setWorkspaceRefreshSignal] = useState(0);
+  const [draftsByChatId, setDraftsByChatId] = useState<Record<string, string>>({});
+  const [selectedModel, setSelectedModel] = useState<DialogModelId>('gpt-6-luna');
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('medium');
+  const modelPrefsTouchedRef = useRef(false);
 
   // Sync Tailwind .dark class on <html>
   useEffect(() => {
@@ -79,6 +86,14 @@ export default function App() {
       const res = await fetch('/api/bootstrap');
       const data = (await res.json()) as BootstrapResponse;
       setSettings(data.settings);
+      if (!modelPrefsTouchedRef.current) {
+        if (isDialogModelId(data.settings.openaiModel)) {
+          setSelectedModel(data.settings.openaiModel);
+        }
+        if (isReasoningEffort(data.settings.reasoningEffort)) {
+          setReasoningEffort(data.settings.reasoningEffort);
+        }
+      }
       setChats(data.chats);
       setMessagesMap(data.messages);
       setSuggestedTasks(data.suggestedTasks);
@@ -241,6 +256,12 @@ export default function App() {
       delete copy[chatId];
       return copy;
     });
+    setDraftsByChatId((prev) => {
+      if (!(chatId in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[chatId];
+      return copy;
+    });
     if (lastGeneralChatIdRef.current === chatId) {
       const nextGen = remaining.find((c) => c.kind === 'general');
       lastGeneralChatIdRef.current = nextGen?.id || '';
@@ -251,27 +272,50 @@ export default function App() {
     }
   };
 
-  const handleSendMessage = async (text: string) => {
-    if (!activeChatId) return;
+  const handleDraftChange = useCallback((chatId: string, value: string) => {
+    setDraftsByChatId((prev) => {
+      if (prev[chatId] === value) return prev;
+      return { ...prev, [chatId]: value };
+    });
+  }, []);
+
+  const handleSelectModel = (model: DialogModelId) => {
+    modelPrefsTouchedRef.current = true;
+    setSelectedModel(model);
+  };
+
+  const handleReasoningChange = (effort: ReasoningEffort) => {
+    modelPrefsTouchedRef.current = true;
+    setReasoningEffort(effort);
+  };
+
+  const handleSendMessage = async (text: string, targetChatId?: string) => {
+    const resolvedChatId = targetChatId || activeChatId;
+    if (!resolvedChatId) return;
     const tempId = `temp-${Date.now()}`;
     const optimisticMsg: ChatMessage = {
       id: tempId,
-      chatId: activeChatId,
+      chatId: resolvedChatId,
       role: 'user',
       content: text,
       createdAt: new Date().toISOString(),
     };
     setMessagesMap((prev) => ({
       ...prev,
-      [activeChatId]: [...(prev[activeChatId] || []), optimisticMsg],
+      [resolvedChatId]: [...(prev[resolvedChatId] || []), optimisticMsg],
     }));
     setSending(true);
 
     try {
-      const res = await fetch(`/api/chats/${encodeURIComponent(activeChatId)}/messages`, {
+      const res = await fetch(`/api/chats/${encodeURIComponent(resolvedChatId)}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, language }),
+        body: JSON.stringify({
+          text,
+          language,
+          model: selectedModel,
+          reasoningEffort,
+        }),
       });
       const data = (await res.json()) as {
         userMessage: ChatMessage;
@@ -280,10 +324,10 @@ export default function App() {
         mutatedState?: boolean;
       };
       setMessagesMap((prev) => {
-        const current = (prev[activeChatId] || []).filter((m) => m.id !== tempId);
+        const current = (prev[resolvedChatId] || []).filter((m) => m.id !== tempId);
         return {
           ...prev,
-          [activeChatId]: [...current, data.userMessage, data.assistantMessage],
+          [resolvedChatId]: [...current, data.userMessage, data.assistantMessage],
         };
       });
       if (data.chat) {
@@ -424,6 +468,13 @@ export default function App() {
               widthPercent={centerWidthPct}
               chat={activeChat}
               messages={activeMessages}
+              draft={activeChatId ? draftsByChatId[activeChatId] || '' : ''}
+              draftsByChatId={draftsByChatId}
+              onDraftChange={handleDraftChange}
+              selectedModel={selectedModel}
+              onSelectModel={handleSelectModel}
+              reasoningEffort={reasoningEffort}
+              onReasoningChange={handleReasoningChange}
               sending={sending}
               onSendMessage={handleSendMessage}
               onSubmitForm={handleSubmitForm}

@@ -1,15 +1,29 @@
 import {
   ArrowLeft,
+  AudioLines,
+  Check,
   CheckCircle2,
   Copy,
+  Download,
   ExternalLink,
   KeyRound,
   Loader2,
-  RefreshCw,
   XCircle,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import type { Language, SettingsStatus } from '../types';
+import { useEffect, useState } from 'react';
+import {
+  ECHO_CHECK_MODELS,
+  getDialogModelLabel,
+  isEchoCheckModelId,
+  STT_PROVIDERS,
+} from '../models';
+import type {
+  EchoCheckModelId,
+  Language,
+  NemotronStatus,
+  SettingsStatus,
+  SttProvider,
+} from '../types';
 
 interface SettingsViewProps {
   language: Language;
@@ -30,16 +44,16 @@ export function SettingsView({
   const [openaiBaseUrl, setOpenaiBaseUrl] = useState(
     settings.openaiBaseUrl || 'https://api.openai.com/v1',
   );
-  const [openaiModel, setOpenaiModel] = useState(settings.openaiModel || 'gpt-4o');
-  const [openaiCheckModel, setOpenaiCheckModel] = useState(
-    settings.openaiCheckModel || 'gpt-6-luna',
+  const [openaiCheckModel, setOpenaiCheckModel] = useState<EchoCheckModelId>(
+    isEchoCheckModelId(settings.openaiCheckModel)
+      ? settings.openaiCheckModel
+      : 'gpt-6-luna',
   );
   const [mcpServerUrl, setMcpServerUrl] = useState(
     settings.openaiMcpServerUrl || '',
   );
   const [mcpAuthToken, setMcpAuthToken] = useState('');
   const [openaiBusy, setOpenaiBusy] = useState(false);
-  const [modelsBusy, setModelsBusy] = useState(false);
   const [openaiStatusText, setOpenaiStatusText] = useState(
     settings.openaiVerifyMessage || '',
   );
@@ -47,47 +61,85 @@ export function SettingsView({
     settings.hasOpenaiKey ? settings.openaiVerified : null,
   );
 
-  useEffect(() => {
-    setOpenaiBaseUrl(settings.openaiBaseUrl || 'https://api.openai.com/v1');
-    setOpenaiModel(settings.openaiModel || 'gpt-4o');
-    setOpenaiCheckModel(settings.openaiCheckModel || 'gpt-6-luna');
-    setMcpServerUrl(settings.openaiMcpServerUrl || '');
-  }, [
-    settings.openaiBaseUrl,
-    settings.openaiModel,
-    settings.openaiCheckModel,
-    settings.openaiMcpServerUrl,
-  ]);
-
-  const modelOptions = useMemo(
-    () =>
-      Array.from(
-        new Set([
-          ...(settings.availableModels || []),
-          openaiModel,
-          openaiCheckModel,
-        ].filter(Boolean)),
-      ),
-    [settings.availableModels, openaiModel, openaiCheckModel],
+  const [sttProvider, setSttProvider] = useState<SttProvider>(
+    settings.sttProvider === 'openai_whisper' ? 'openai_whisper' : 'nemotron',
+  );
+  const [sttToken, setSttToken] = useState('');
+  const [sttBusy, setSttBusy] = useState(false);
+  const [sttStatusText, setSttStatusText] = useState(
+    settings.sttOpenaiVerifyMessage || '',
+  );
+  const [sttStatusOk, setSttStatusOk] = useState<boolean | null>(
+    settings.hasSttOpenaiKey ? settings.sttOpenaiVerified : null,
+  );
+  const [nemotronStatus, setNemotronStatus] = useState<NemotronStatus>(
+    settings.nemotronStatus || {
+      installed: false,
+      downloading: false,
+      progressPercent: 0,
+      downloadedBytes: 0,
+      totalBytes: 682_000_000,
+      currentFile: '',
+      error: '',
+      modelLabel: 'NVIDIA Nemotron 3.5 ASR (0.6B INT8)',
+    },
   );
 
-  const handleRefreshModels = async () => {
-    setModelsBusy(true);
-    try {
-      const res = await fetch('/api/settings/openai/models');
-      const data = (await res.json()) as {
-        settings?: SettingsStatus;
-        error?: string;
-      };
-      if (data.settings) onSettingsUpdated(data.settings);
-      if (!res.ok && data.error) {
-        setOpenaiStatusOk(false);
-        setOpenaiStatusText(data.error);
-      }
-    } finally {
-      setModelsBusy(false);
+  useEffect(() => {
+    setOpenaiBaseUrl(settings.openaiBaseUrl || 'https://api.openai.com/v1');
+    setOpenaiCheckModel(
+      isEchoCheckModelId(settings.openaiCheckModel)
+        ? settings.openaiCheckModel
+        : 'gpt-6-luna',
+    );
+    setMcpServerUrl(settings.openaiMcpServerUrl || '');
+    setSttProvider(
+      settings.sttProvider === 'openai_whisper' ? 'openai_whisper' : 'nemotron',
+    );
+    if (settings.nemotronStatus) {
+      setNemotronStatus(settings.nemotronStatus);
     }
-  };
+  }, [
+    settings.openaiBaseUrl,
+    settings.openaiCheckModel,
+    settings.openaiMcpServerUrl,
+    settings.sttProvider,
+    settings.nemotronStatus,
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchStatus = async () => {
+      try {
+        const res = await fetch('/api/settings/stt/nemotron/status');
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          nemotronStatus?: NemotronStatus;
+          settings?: SettingsStatus;
+        };
+        if (cancelled) return;
+        if (data.nemotronStatus) setNemotronStatus(data.nemotronStatus);
+        if (data.nemotronStatus?.installed && !nemotronStatus.installed && data.settings) {
+          onSettingsUpdated(data.settings);
+          onLogRefresh();
+        }
+      } catch {
+        // ignore transient error
+      }
+    };
+
+    void fetchStatus();
+    if (!nemotronStatus.downloading) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const timer = window.setInterval(fetchStatus, 900);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [nemotronStatus.downloading, nemotronStatus.installed]);
 
   const [todoistToken, setTodoistToken] = useState('');
   const [todoistBusy, setTodoistBusy] = useState(false);
@@ -148,6 +200,23 @@ export function SettingsView({
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
+  const handleCheckModelChange = async (nextModel: EchoCheckModelId) => {
+    setOpenaiCheckModel(nextModel);
+    try {
+      const res = await fetch('/api/settings/openai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ openaiCheckModel: nextModel }),
+      });
+      const data = (await res.json()) as { settings?: SettingsStatus };
+      if (res.ok && data.settings) {
+        onSettingsUpdated(data.settings);
+      }
+    } catch {
+      // ignore transient error; next Save/Verify will send current state
+    }
+  };
+
   const handleSaveOpenai = async () => {
     setOpenaiBusy(true);
     try {
@@ -157,7 +226,6 @@ export function SettingsView({
         body: JSON.stringify({
           apiKey: openaiToken.trim() || undefined,
           openaiBaseUrl: openaiBaseUrl.trim(),
-          openaiModel,
           openaiCheckModel,
           mcpServerUrl,
           mcpAuthToken: mcpAuthToken.trim() || undefined,
@@ -219,6 +287,92 @@ export function SettingsView({
       onLogRefresh();
     } finally {
       setOpenaiBusy(false);
+    }
+  };
+
+  const handleSelectSttProvider = async (nextProvider: SttProvider) => {
+    setSttProvider(nextProvider);
+    setSttBusy(true);
+    try {
+      const res = await fetch('/api/settings/stt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sttProvider: nextProvider }),
+      });
+      const data = (await res.json()) as { settings?: SettingsStatus };
+      if (data.settings) onSettingsUpdated(data.settings);
+      onLogRefresh();
+    } finally {
+      setSttBusy(false);
+    }
+  };
+
+  const handleSaveStt = async () => {
+    setSttBusy(true);
+    try {
+      const res = await fetch('/api/settings/stt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sttProvider,
+          sttApiKey: sttToken.trim() || undefined,
+        }),
+      });
+      const data = (await res.json()) as { settings?: SettingsStatus; error?: string };
+      if (!res.ok) {
+        setSttStatusOk(false);
+        setSttStatusText(data.error || 'Ошибка сохранения настроек речи');
+        return;
+      }
+      if (data.settings) onSettingsUpdated(data.settings);
+      setSttToken('');
+      setSttStatusOk(null);
+      setSttStatusText('Параметры распознавания речи сохранены на сервере');
+      onLogRefresh();
+    } finally {
+      setSttBusy(false);
+    }
+  };
+
+  const handleVerifyStt = async () => {
+    setSttBusy(true);
+    try {
+      const res = await fetch('/api/settings/stt/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sttApiKey: sttToken.trim() || undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        message: string;
+        settings?: SettingsStatus;
+      };
+      setSttStatusOk(data.ok);
+      setSttStatusText(data.message);
+      if (data.settings) onSettingsUpdated(data.settings);
+      if (data.ok) setSttToken('');
+      onLogRefresh();
+    } finally {
+      setSttBusy(false);
+    }
+  };
+
+  const handleDownloadNemotron = async () => {
+    setSttBusy(true);
+    try {
+      const res = await fetch('/api/settings/stt/nemotron/download', {
+        method: 'POST',
+      });
+      const data = (await res.json()) as {
+        nemotronStatus?: NemotronStatus;
+        settings?: SettingsStatus;
+      };
+      if (data.nemotronStatus) setNemotronStatus(data.nemotronStatus);
+      if (data.settings) onSettingsUpdated(data.settings);
+    } finally {
+      setSttBusy(false);
     }
   };
 
@@ -289,7 +443,6 @@ export function SettingsView({
   const handleVerifyGoogle = async () => {
     setGoogleBusy(true);
     try {
-      // Save first if edits were typed
       await fetch('/api/settings/google', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -300,7 +453,6 @@ export function SettingsView({
         }),
       });
 
-      // Check if already authorized; if not, open Google OAuth popup directly
       const verifyRes = await fetch('/api/settings/google/verify', { method: 'POST' });
       const verifyData = (await verifyRes.json()) as {
         ok: boolean;
@@ -379,7 +531,7 @@ export function SettingsView({
               </h2>
             </div>
 
-            {/* 1. OpenAI / API Token + Base URL + MCP + Save + Verify */}
+            {/* 1. OpenAI / API Token + Echo Check Model + Base URL + MCP */}
             <div className="space-y-3 pb-5 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -416,6 +568,33 @@ export function SettingsView({
                   {openaiBusy && <Loader2 className="w-3 h-3 animate-spin" />}
                   <span>Проверить</span>
                 </button>
+              </div>
+
+              {/* Echo check model directly below main OpenAI token */}
+              <div>
+                <label
+                  htmlFor="echo-check-model-select"
+                  className="block text-[11px] text-slate-500 mb-1"
+                >
+                  {language === 'ru'
+                    ? 'Модель для эхо-проверки токена'
+                    : 'Model for token echo check'}
+                </label>
+                <select
+                  id="echo-check-model-select"
+                  data-testid="echo-check-model-select"
+                  value={openaiCheckModel}
+                  onChange={(e) =>
+                    handleCheckModelChange(e.target.value as EchoCheckModelId)
+                  }
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-medium outline-none focus:border-blue-500 cursor-pointer"
+                >
+                  {ECHO_CHECK_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {language === 'en' ? m.labelEn : m.labelRu}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -463,8 +642,10 @@ export function SettingsView({
 
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Проверка отправляет эхо-запрос к модели{' '}
-                <span className="font-mono">{openaiCheckModel}</span>. При наличии MCP-сервера
-                запрашивается список инструментов с Bearer-авторизацией.
+                <span className="font-medium text-slate-700 dark:text-slate-300">
+                  {getDialogModelLabel(openaiCheckModel, language)}
+                </span>
+                . При наличии MCP-сервера запрашивается список инструментов с Bearer-авторизацией.
               </p>
 
               {openaiStatusText && (
@@ -552,7 +733,7 @@ export function SettingsView({
               )}
             </div>
 
-            {/* 3. Google Calendar: Client ID, Client Secret, Redirect URI + Save + Verify */}
+            {/* 3. Google Calendar */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -646,9 +827,10 @@ export function SettingsView({
             </div>
           </div>
 
-          {/* RIGHT COLUMN: Параметры моделей и OAuth-справка */}
+          {/* RIGHT COLUMN: Серверная речь (STT) и интеграции */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-5">
-            <div className="border-b border-slate-200 dark:border-slate-800 pb-3">
+            <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+              <AudioLines className="w-4 h-4 text-blue-600" />
               <h2 className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100">
                 {language === 'ru'
                   ? 'Параметры моделей и интеграций'
@@ -656,60 +838,216 @@ export function SettingsView({
               </h2>
             </div>
 
+            {/* Серверная речь (STT) */}
             <div className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Рабочая модель OpenAI для диалогов и анализа
-                </label>
-                <select
-                  value={openaiModel}
-                  onChange={(e) => setOpenaiModel(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono outline-none focus:border-blue-500"
-                >
-                  {modelOptions.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  {language === 'ru' ? 'Серверная речь (STT)' : 'Server Speech (STT)'}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  {language === 'ru'
+                    ? 'Движок распознавания голосовых сообщений и расшифровки аудио/видео совещаний.'
+                    : 'Speech recognition engine for voice dictation and meeting transcription.'}
+                </p>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Модель для эхо-проверки токена
-                </label>
-                <select
-                  value={openaiCheckModel}
-                  onChange={(e) => setOpenaiCheckModel(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-mono outline-none focus:border-blue-500"
-                >
-                  {modelOptions.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+              <div
+                role="radiogroup"
+                aria-label={
+                  language === 'ru' ? 'Движок серверной речи' : 'Server speech provider'
+                }
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+              >
+                {STT_PROVIDERS.map((provider) => {
+                  const selected = sttProvider === provider.id;
+                  return (
+                    <button
+                      key={provider.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-testid={`stt-provider-${provider.id}`}
+                      disabled={sttBusy}
+                      onClick={() => handleSelectSttProvider(provider.id)}
+                      className={`flex items-start justify-between gap-2 p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                        selected
+                          ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/30 text-slate-900 dark:text-slate-100'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold">
+                          {language === 'en' ? provider.labelEn : provider.labelRu}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                          {language === 'en' ? provider.descEn : provider.descRu}
+                        </div>
+                      </div>
+                      <span
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
+                          selected
+                            ? 'border-blue-600 bg-blue-600 text-white'
+                            : 'border-slate-300 dark:border-slate-600'
+                        }`}
+                      >
+                        {selected && <Check className="w-2.5 h-2.5" />}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleSaveOpenai}
-                  disabled={openaiBusy}
-                  className="px-3.5 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-medium cursor-pointer"
-                >
-                  Применить параметры моделей
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRefreshModels}
-                  disabled={modelsBusy || !settings.hasOpenaiKey}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${modelsBusy ? 'animate-spin' : ''}`} />
-                  <span>Обновить модели</span>
-                </button>
-              </div>
+              {sttProvider === 'openai_whisper' ? (
+                <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">
+                  <label
+                    htmlFor="stt-whisper-token"
+                    className="block text-xs font-semibold text-slate-800 dark:text-slate-200"
+                  >
+                    {language === 'ru'
+                      ? 'Токен OpenAI (для Whisper)'
+                      : 'OpenAI Token (for Whisper)'}
+                  </label>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="stt-whisper-token"
+                      data-testid="stt-whisper-token"
+                      type="password"
+                      value={sttToken}
+                      onChange={(e) => setSttToken(e.target.value)}
+                      placeholder={
+                        settings.hasSttOpenaiKey
+                          ? '•••••••••••• (введите новый для замены)'
+                          : 'Введите токен OpenAI (sk-...)'
+                      }
+                      className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
+                    />
+                    <button
+                      type="button"
+                      disabled={sttBusy}
+                      onClick={handleSaveStt}
+                      className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+                    >
+                      Сохранить
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sttBusy}
+                      onClick={handleVerifyStt}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer shrink-0"
+                    >
+                      {sttBusy && <Loader2 className="w-3 h-3 animate-spin" />}
+                      <span>Проверить</span>
+                    </button>
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Whisper обращается к <span className="font-mono">api.openai.com/v1</span>.
+                    Если отдельный токен не задан, будет использован основной токен OpenAI.
+                  </p>
+
+                  {sttStatusText && (
+                    <div
+                      className={`flex items-start gap-1.5 text-xs ${
+                        sttStatusOk === true
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : sttStatusOk === false
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {sttStatusOk === true && (
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      )}
+                      {sttStatusOk === false && (
+                        <XCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      )}
+                      <span className="break-words">{sttStatusText}</span>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        {nemotronStatus.modelLabel}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {nemotronStatus.installed
+                          ? language === 'ru'
+                            ? 'Модель установлена локально на сервере и готова к расшифровке.'
+                            : 'Model is installed locally and ready for speech recognition.'
+                          : nemotronStatus.downloading
+                            ? language === 'ru'
+                              ? `Загрузка${nemotronStatus.currentFile ? ` (${nemotronStatus.currentFile})` : ''}...`
+                              : `Downloading${nemotronStatus.currentFile ? ` (${nemotronStatus.currentFile})` : ''}...`
+                            : language === 'ru'
+                              ? 'Модель ещё не установлена локально (~650 МБ).'
+                              : 'Model is not installed locally (~650 MB).'}
+                      </div>
+                    </div>
+
+                    {nemotronStatus.installed ? (
+                      <span
+                        data-testid="nemotron-installed-badge"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-medium shrink-0"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{language === 'ru' ? 'Установлена' : 'Installed'}</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="download-nemotron-btn"
+                        disabled={sttBusy || nemotronStatus.downloading}
+                        onClick={handleDownloadNemotron}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-medium cursor-pointer shrink-0 transition-colors"
+                      >
+                        {nemotronStatus.downloading ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {nemotronStatus.downloading
+                            ? language === 'ru'
+                              ? `Загрузка ${nemotronStatus.progressPercent}%`
+                              : `Downloading ${nemotronStatus.progressPercent}%`
+                            : language === 'ru'
+                              ? 'Скачать Nemotron'
+                              : 'Download Nemotron'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  {nemotronStatus.downloading && (
+                    <div className="space-y-1">
+                      <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full bg-blue-600 transition-all duration-300"
+                          style={{ width: `${Math.max(4, nemotronStatus.progressPercent)}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                        <span>
+                          {(nemotronStatus.downloadedBytes / 1_048_576).toFixed(1)} /{' '}
+                          {(nemotronStatus.totalBytes / 1_048_576).toFixed(0)} MB
+                        </span>
+                        <span>{nemotronStatus.progressPercent}%</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {nemotronStatus.error && (
+                    <div className="flex items-start gap-1.5 text-xs text-red-600 dark:text-red-400">
+                      <XCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span className="break-words">{nemotronStatus.error}</span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
@@ -752,9 +1090,11 @@ export function SettingsView({
                 </div>
               </div>
               <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                <div className="text-slate-400">Серверная речь (STT)</div>
+                <div className="text-slate-400">Активная речь (STT)</div>
                 <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                  OpenAI Whisper
+                  {sttProvider === 'openai_whisper'
+                    ? 'OpenAI Whisper'
+                    : 'NVIDIA Nemotron'}
                 </div>
               </div>
             </div>

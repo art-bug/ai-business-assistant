@@ -8,13 +8,18 @@ import type {
   DocumentItem,
   MeetingItem,
   RagChunk,
+  ReasoningEffort,
   SettingsStatus,
+  SttProvider,
   SuggestedTask,
 } from '../src/types.ts';
+import { DIALOG_MODELS, isDialogModelId, isEchoCheckModelId, isReasoningEffort } from '../src/models.ts';
+import { getNemotronStatus } from './nemotron.ts';
 import { convertUsdToRub } from './pricing.ts';
 
 export interface StoredSecrets {
   openaiApiKeyEnc?: string;
+  sttOpenaiApiKeyEnc?: string;
   mcpAuthTokenEnc?: string;
   todoistApiTokenEnc?: string;
   googleClientSecretEnc?: string;
@@ -27,6 +32,10 @@ export interface StoredSettings {
   openaiBaseUrl?: string;
   openaiModel: string;
   openaiCheckModel: string;
+  reasoningEffort?: ReasoningEffort;
+  sttProvider?: SttProvider;
+  sttOpenaiVerified?: boolean;
+  sttOpenaiVerifyMessage?: string;
   openaiAvailableModels?: string[];
   openaiMcpServerUrl: string;
   openaiVerified: boolean;
@@ -755,8 +764,12 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
   const db: WorkspaceDatabase = {
     settings: {
       openaiBaseUrl: process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1',
-      openaiModel: 'gpt-4o',
+      openaiModel: 'gpt-6-luna',
       openaiCheckModel: 'gpt-6-luna',
+      reasoningEffort: 'medium',
+      sttProvider: 'nemotron',
+      sttOpenaiVerified: false,
+      sttOpenaiVerifyMessage: '',
       openaiMcpServerUrl: '',
       openaiVerified: Boolean(envOpenai),
       openaiVerifyMessage: envOpenai ? 'Задан из переменной окружения' : '',
@@ -881,6 +894,14 @@ class WorkspaceStore {
     );
   }
 
+  getDedicatedSttOpenAiKey(): string {
+    return decryptSecret(this.db.settings.secrets.sttOpenaiApiKeyEnc);
+  }
+
+  getSttOpenAiKey(): string {
+    return this.getDedicatedSttOpenAiKey() || this.getOpenAiKey();
+  }
+
   getMcpAuthToken(): string {
     return (
       decryptSecret(this.db.settings.secrets.mcpAuthTokenEnc) ||
@@ -926,6 +947,7 @@ class WorkspaceStore {
 
   getPublicSettingsStatus(): SettingsStatus {
     const openai = this.getOpenAiKey();
+    const dedicatedSttOpenai = this.getDedicatedSttOpenAiKey();
     const dedicatedMcpToken = this.getDedicatedMcpAuthToken();
     const todoist = this.getTodoistToken();
     const google = this.getGoogleCredentials();
@@ -933,31 +955,39 @@ class WorkspaceStore {
       ? `${process.env.APP_URL.replace(/\/$/, '')}/auth/google/callback`
       : google.redirectUri;
 
-    const defaultModels = [
-      'gpt-4o',
-      'gpt-4.1',
-      'gpt-4.1-mini',
-      'gpt-4o-mini',
-      'gpt-5',
-      'gpt-6-luna',
-      'o3-mini',
-    ];
+    const dialogModel = isDialogModelId(this.db.settings.openaiModel)
+      ? this.db.settings.openaiModel
+      : 'gpt-6-luna';
+    const checkModel = isEchoCheckModelId(this.db.settings.openaiCheckModel)
+      ? this.db.settings.openaiCheckModel
+      : 'gpt-6-luna';
+    const reasoningEffort: ReasoningEffort = isReasoningEffort(this.db.settings.reasoningEffort)
+      ? this.db.settings.reasoningEffort
+      : 'medium';
+    const sttProvider: SttProvider =
+      this.db.settings.sttProvider === 'openai_whisper' ? 'openai_whisper' : 'nemotron';
+
     const storedModels = Array.isArray(this.db.settings.openaiAvailableModels)
       ? this.db.settings.openaiAvailableModels
       : [];
     const availableModels = Array.from(
       new Set([
-        ...(storedModels.length > 0 ? storedModels : defaultModels),
-        this.db.settings.openaiModel || 'gpt-4o',
-        this.db.settings.openaiCheckModel || 'gpt-6-luna',
+        ...DIALOG_MODELS.map((m) => m.id),
+        ...storedModels,
       ]),
     );
 
     return {
       hasOpenaiKey: Boolean(openai),
       openaiBaseUrl: this.getOpenAiBaseUrl(),
-      openaiModel: this.db.settings.openaiModel || 'gpt-4o',
-      openaiCheckModel: this.db.settings.openaiCheckModel || 'gpt-6-luna',
+      openaiModel: dialogModel,
+      openaiCheckModel: checkModel,
+      reasoningEffort,
+      sttProvider,
+      hasSttOpenaiKey: Boolean(dedicatedSttOpenai),
+      sttOpenaiVerified: Boolean(this.db.settings.sttOpenaiVerified),
+      sttOpenaiVerifyMessage: this.db.settings.sttOpenaiVerifyMessage || '',
+      nemotronStatus: getNemotronStatus(),
       availableModels,
       openaiMcpServerUrl: this.db.settings.openaiMcpServerUrl || '',
       hasMcpAuthToken: Boolean(dedicatedMcpToken),
