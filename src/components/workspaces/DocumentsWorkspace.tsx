@@ -1,9 +1,12 @@
 import {
+  Check,
   Database,
+  Download,
   ExternalLink,
   FilePlus2,
   FileSpreadsheet,
   FileText,
+  FolderDown,
   Link2,
   Loader2,
   RefreshCw,
@@ -14,6 +17,18 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { DocumentItem, Language, RagSearchHit } from '../../types';
+
+interface SampleFileEntry {
+  name: string;
+  sizeBytes: number;
+  downloadUrl: string;
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
 
 interface DocumentsWorkspaceProps {
   language: Language;
@@ -68,6 +83,9 @@ export function DocumentsWorkspace({
   const [mode, setMode] = useState<'docs' | 'rag'>('docs');
   const [showNewForm, setShowNewForm] = useState(false);
   const [showGoogleModal, setShowGoogleModal] = useState(false);
+  const [showSamplesPanel, setShowSamplesPanel] = useState(false);
+  const [sampleDocs, setSampleDocs] = useState<SampleFileEntry[]>([]);
+  const [importingSample, setImportingSample] = useState<string | null>(null);
 
   const [newTitle, setNewTitle] = useState('');
   const [newType, setNewType] = useState<'text' | 'rich'>('text');
@@ -91,12 +109,53 @@ export function DocumentsWorkspace({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    fetch('/api/test-samples')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { documents?: SampleFileEntry[] } | null) => {
+        if (data?.documents) setSampleDocs(data.documents);
+      })
+      .catch(() => {
+        // ignore optional sample fetch errors
+      });
+  }, []);
+
+  useEffect(() => {
     if (selectedDoc) {
       setSelectedDocId(selectedDoc.id);
       setEditTitle(selectedDoc.title);
       setEditContent(selectedDoc.content);
     }
   }, [selectedDoc?.id, selectedDoc?.updatedAt]);
+
+  const handleImportSampleDocs = async (filenames?: string[]) => {
+    const key = filenames && filenames.length === 1 ? filenames[0] : '__all__';
+    setImportingSample(key);
+    setErrorMsg(null);
+    try {
+      const res = await fetch('/api/test-samples/documents/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(filenames ? { filenames } : {}),
+      });
+      const data = (await res.json()) as {
+        documents?: DocumentItem[];
+        allDocuments?: DocumentItem[];
+        ragChunkCount?: number;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || 'Не удалось добавить тестовые документы');
+      const nextDocs = data.allDocuments || [...(data.documents || []), ...documents];
+      onDocumentsChange(nextDocs, data.ragChunkCount ?? ragChunkCount);
+      if (data.documents && data.documents[0]) {
+        setSelectedDocId(data.documents[0].id);
+      }
+      onLogRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setImportingSample(null);
+    }
+  };
 
   const handleCreateDoc = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -297,6 +356,7 @@ export function DocumentsWorkspace({
               setMode('docs');
               setShowNewForm((v) => !v);
               setShowGoogleModal(false);
+              setShowSamplesPanel(false);
             }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
           >
@@ -328,12 +388,35 @@ export function DocumentsWorkspace({
               setMode('docs');
               setShowGoogleModal((v) => !v);
               setShowNewForm(false);
+              setShowSamplesPanel(false);
             }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
           >
             <Link2 className="w-3.5 h-3.5 text-blue-600" />
             <span>{language === 'ru' ? 'Google-ссылка' : 'Google Link'}</span>
           </button>
+
+          {sampleDocs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setMode('docs');
+                setShowSamplesPanel((v) => !v);
+                setShowNewForm(false);
+                setShowGoogleModal(false);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                showSamplesPanel
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+              }`}
+            >
+              <FolderDown className="w-3.5 h-3.5 text-emerald-600" />
+              <span>
+                {language === 'ru' ? 'Тестовые документы' : 'Sample Docs'} ({sampleDocs.length})
+              </span>
+            </button>
+          )}
         </div>
 
         <button
@@ -439,6 +522,96 @@ export function DocumentsWorkspace({
             </button>
           </div>
         </form>
+      )}
+
+      {/* Sample Documents Panel */}
+      {showSamplesPanel && sampleDocs.length > 0 && (
+        <div className="mx-5 mt-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950 space-y-2.5 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
+              {language === 'ru'
+                ? 'Готовые тестовые документы: можно скачать файлом или сразу добавить в базу RAG'
+                : 'Ready sample documents: download files or import directly into RAG'}
+            </div>
+            <button
+              type="button"
+              disabled={
+                importingSample !== null ||
+                sampleDocs.every((sample) => documents.some((doc) => doc.title === sample.name))
+              }
+              onClick={() => handleImportSampleDocs()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
+            >
+              {importingSample === '__all__' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FolderDown className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {sampleDocs.every((sample) => documents.some((doc) => doc.title === sample.name))
+                  ? language === 'ru'
+                    ? 'Все добавлены'
+                    : 'All Imported'
+                  : language === 'ru'
+                    ? 'Добавить все в базу'
+                    : 'Import All'}
+              </span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {sampleDocs.map((sample) => {
+              const existing = documents.find((doc) => doc.title === sample.name);
+              const isBusy = importingSample === sample.name || importingSample === '__all__';
+              return (
+                <div
+                  key={sample.name}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-slate-800 dark:text-slate-100 truncate">
+                      {sample.name}
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-mono">
+                      {formatFileSize(sample.sizeBytes)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <a
+                      href={sample.downloadUrl}
+                      download={sample.name}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                      title={language === 'ru' ? 'Скачать файл' : 'Download file'}
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>{language === 'ru' ? 'Скачать' : 'Download'}</span>
+                    </a>
+                    {existing ? (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDocId(existing.id)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>{language === 'ru' ? 'В базе' : 'Added'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={importingSample !== null}
+                        onClick={() => handleImportSampleDocs([sample.name])}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-[11px] font-medium cursor-pointer"
+                      >
+                        {isBusy && <Loader2 className="w-3 h-3 animate-spin" />}
+                        <span>{language === 'ru' ? 'Добавить' : 'Add'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       )}
 
       {/* Main Content Area: Documents Split OR RAG Explorer */}

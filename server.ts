@@ -1271,6 +1271,186 @@ async function startServer() {
   });
 
   // =========================================================================
+  // Test Samples (Documents & Audio Meetings)
+  // =========================================================================
+  const TEST_SAMPLES_DIR = path.resolve(process.cwd(), 'test-samples');
+
+  type SampleCategory = 'documents' | 'meetings';
+
+  interface SampleFileEntry {
+    name: string;
+    sizeBytes: number;
+    downloadUrl: string;
+  }
+
+  function isSampleCategory(value: string): value is SampleCategory {
+    return value === 'documents' || value === 'meetings';
+  }
+
+  function listSampleFiles(category: SampleCategory): SampleFileEntry[] {
+    const dir = path.resolve(TEST_SAMPLES_DIR, category);
+    if (!fs.existsSync(dir)) return [];
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile() && !entry.name.startsWith('.'))
+      .map((entry) => {
+        const fullPath = path.join(dir, entry.name);
+        const stat = fs.statSync(fullPath);
+        return {
+          name: entry.name,
+          sizeBytes: stat.size,
+          downloadUrl: `/api/test-samples/${category}/${encodeURIComponent(entry.name)}`,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  }
+
+  function resolveSampleFilePath(
+    category: string,
+    rawFilename: string,
+  ): { resolved: string; safeName: string } | null {
+    if (!isSampleCategory(category) || !rawFilename) return null;
+    const safeName = path.basename(rawFilename);
+    if (safeName !== rawFilename || safeName.startsWith('.')) return null;
+    const categoryDir = path.resolve(TEST_SAMPLES_DIR, category);
+    const resolved = path.resolve(categoryDir, safeName);
+    if (!resolved.startsWith(categoryDir + path.sep)) return null;
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) return null;
+    return { resolved, safeName };
+  }
+
+  function guessSampleMimeType(fileName: string): string {
+    const lower = fileName.toLowerCase();
+    if (lower.endsWith('.md')) return 'text/markdown';
+    if (lower.endsWith('.csv')) return 'text/csv';
+    if (lower.endsWith('.txt')) return 'text/plain';
+    if (lower.endsWith('.json')) return 'application/json';
+    if (lower.endsWith('.mp3')) return 'audio/mpeg';
+    if (lower.endsWith('.wav')) return 'audio/wav';
+    if (lower.endsWith('.m4a')) return 'audio/mp4';
+    if (lower.endsWith('.ogg')) return 'audio/ogg';
+    if (lower.endsWith('.webm')) return 'audio/webm';
+    if (lower.endsWith('.mp4')) return 'video/mp4';
+    return 'application/octet-stream';
+  }
+
+  app.get('/api/test-samples', (_req, res) => {
+    res.json({
+      documents: listSampleFiles('documents'),
+      meetings: listSampleFiles('meetings'),
+    });
+  });
+
+  app.get('/api/test-samples/:category/:filename', (req, res) => {
+    const found = resolveSampleFilePath(req.params.category, req.params.filename);
+    if (!found) {
+      res.status(404).json({ error: 'Тестовый файл не найден' });
+      return;
+    }
+    res.download(found.resolved, found.safeName);
+  });
+
+  app.post('/api/test-samples/documents/import', async (req, res) => {
+    const { filenames } = (req.body || {}) as { filenames?: string[] };
+    const available = listSampleFiles('documents');
+    const targetNames =
+      Array.isArray(filenames) && filenames.length > 0
+        ? filenames
+        : available.map((item) => item.name);
+
+    const db = store.getDb();
+    const created: DocumentItem[] = [];
+    let skippedCount = 0;
+
+    for (const rawName of targetNames) {
+      const found = resolveSampleFilePath('documents', rawName);
+      if (!found) continue;
+      if (db.documents.some((doc) => doc.title === found.safeName)) {
+        skippedCount += 1;
+        continue;
+      }
+      const buffer = fs.readFileSync(found.resolved);
+      const mimeType = guessSampleMimeType(found.safeName);
+      const text = await extractTextFromUploadedFile(buffer, found.safeName, mimeType);
+      const now = new Date().toISOString();
+      const doc: DocumentItem = {
+        id: `doc-${crypto.randomUUID().slice(0, 8)}`,
+        title: found.safeName,
+        sourceType: 'file',
+        mimeType,
+        content: text || '(Пустой или нераспознанный текст)',
+        chunkCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const { chunkCount } = await indexContentIntoRag({
+        sourceType: 'document',
+        sourceId: doc.id,
+        sourceTitle: doc.title,
+        text: `${doc.title}\n${doc.content}`,
+      });
+      doc.chunkCount = chunkCount;
+      db.documents.unshift(doc);
+      created.push(doc);
+    }
+
+    if (created.length === 0 && skippedCount === 0) {
+      res.status(404).json({ error: 'Не найдены подходящие тестовые документы' });
+      return;
+    }
+
+    if (created.length > 0) {
+      store.saveDb();
+    }
+
+    res.json({
+      documents: created,
+      allDocuments: db.documents,
+      skippedCount,
+      ragChunkCount: store.getChunks().length,
+    });
+  });
+
+  app.post('/api/test-samples/meetings/import', async (req, res) => {
+    const { filename } = (req.body || {}) as { filename?: string };
+    const found = filename ? resolveSampleFilePath('meetings', filename) : null;
+    if (!found) {
+      res.status(404).json({ error: 'Тестовое аудиосовещание не найдено' });
+      return;
+    }
+
+    try {
+      const buffer = fs.readFileSync(found.resolved);
+      const mimeType = guessSampleMimeType(found.safeName);
+      const tr = await transcribeAudioWithOpenAi(buffer, found.safeName, mimeType);
+      if (!tr.text.trim()) {
+        throw new Error(`Файл «${found.safeName}» не содержит распознанной речи.`);
+      }
+      const mins = Math.max(1, Math.round(tr.audioDurationSec / 60));
+      const baseTitle = found.safeName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+      const meeting = await analyzeUploadedMeeting({
+        title: baseTitle || 'Тестовое совещание',
+        fileName: found.safeName,
+        mediaType: mimeType.startsWith('video/') ? 'video' : 'audio',
+        transcript: tr.text,
+        durationLabel: `${mins} мин`,
+      });
+      const db = store.getDb();
+      res.json({
+        meetings: [meeting],
+        allMeetings: db.meetings,
+        suggestedTasks: db.suggestedTasks,
+        meetingsChatMessages: db.messages['tool-meetings'] || [],
+        ragChunkCount: store.getChunks().length,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // =========================================================================
   // Admin Decision & Cost Logs
   // =========================================================================
   app.get('/api/logs', (_req, res) => {

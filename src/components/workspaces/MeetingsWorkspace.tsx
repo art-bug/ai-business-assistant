@@ -1,15 +1,30 @@
 import {
   CalendarClock,
   CheckCircle2,
+  Download,
   FileAudio,
   FileText,
   FileVideo,
+  FolderDown,
   Loader2,
+  Play,
   Trash2,
   Upload,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChatMessage, Language, MeetingItem, SuggestedTask } from '../../types';
+
+interface SampleFileEntry {
+  name: string;
+  sizeBytes: number;
+  downloadUrl: string;
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
 
 interface MeetingsWorkspaceProps {
   language: Language;
@@ -33,10 +48,63 @@ export function MeetingsWorkspace({
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [sampleMeetings, setSampleMeetings] = useState<SampleFileEntry[]>([]);
+  const [showSamples, setShowSamples] = useState(true);
+  const [importingSampleName, setImportingSampleName] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    fetch('/api/test-samples')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { meetings?: SampleFileEntry[] } | null) => {
+        if (data?.meetings) setSampleMeetings(data.meetings);
+      })
+      .catch(() => {
+        // ignore optional sample fetch errors
+      });
+  }, []);
 
   const selectedMeeting =
     meetings.find((m) => m.id === selectedMeetingId) || meetings[0];
+
+  const handleImportSampleMeeting = async (filename: string) => {
+    setImportingSampleName(filename);
+    setUploadError(null);
+    try {
+      const res = await fetch('/api/test-samples/meetings/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename }),
+      });
+      const data = (await res.json()) as {
+        meetings?: MeetingItem[];
+        allMeetings?: MeetingItem[];
+        suggestedTasks?: SuggestedTask[];
+        meetingsChatMessages?: ChatMessage[];
+        ragChunkCount?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || 'Не удалось расшифровать тестовое аудио');
+      }
+      const created = data.meetings || [];
+      const nextList = data.allMeetings || [...created, ...meetings];
+      onMeetingsUpdated({
+        meetings: nextList,
+        suggestedTasks: data.suggestedTasks,
+        meetingsChatMessages: data.meetingsChatMessages,
+        ragChunkCount: data.ragChunkCount,
+      });
+      if (created[0]) {
+        setSelectedMeetingId(created[0].id);
+      }
+      onLogRefresh();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setImportingSampleName(null);
+    }
+  };
 
   const handleUploadFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -173,6 +241,89 @@ export function MeetingsWorkspace({
                 : 'Drag and drop one or multiple audio, video, or transcript files here'}
           </p>
         </div>
+
+        {sampleMeetings.length > 0 && (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 px-3.5 py-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-200">
+                <FolderDown className="w-3.5 h-3.5 text-emerald-600" />
+                <span>
+                  {language === 'ru'
+                    ? `Тестовые аудиосовещания (${sampleMeetings.length})`
+                    : `Sample Audio Meetings (${sampleMeetings.length})`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSamples((v) => !v)}
+                className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+              >
+                {showSamples
+                  ? language === 'ru'
+                    ? 'Скрыть'
+                    : 'Hide'
+                  : language === 'ru'
+                    ? 'Показать'
+                    : 'Show'}
+              </button>
+            </div>
+
+            {showSamples && (
+              <div className="grid grid-cols-1 gap-1.5">
+                {sampleMeetings.map((sample) => {
+                  const isImporting = importingSampleName === sample.name;
+                  return (
+                    <div
+                      key={sample.name}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileAudio className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                        <span className="text-xs text-slate-800 dark:text-slate-100 truncate">
+                          {sample.name}
+                        </span>
+                        <span className="text-[11px] text-slate-400 font-mono shrink-0">
+                          {formatFileSize(sample.sizeBytes)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <a
+                          href={sample.downloadUrl}
+                          download={sample.name}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>{language === 'ru' ? 'Скачать' : 'Download'}</span>
+                        </a>
+                        <button
+                          type="button"
+                          disabled={uploading || importingSampleName !== null}
+                          onClick={() => handleImportSampleMeeting(sample.name)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-[11px] font-medium cursor-pointer"
+                        >
+                          {isImporting ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Play className="w-3 h-3" />
+                          )}
+                          <span>
+                            {isImporting
+                              ? language === 'ru'
+                                ? 'Расшифровка...'
+                                : 'Transcribing...'
+                              : language === 'ru'
+                                ? 'Загрузить и расшифровать'
+                                : 'Transcribe'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {uploadError && (
           <div className="p-2.5 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
