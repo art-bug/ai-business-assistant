@@ -599,7 +599,7 @@ export function SettingsView({
 
               <div>
                 <label className="block text-[11px] text-slate-500 mb-1">
-                  OpenAI API Base URL (необязательно)
+                  OpenAI API Base URL (для шлюза — https://.../v1, иначе авто или OpenAI)
                 </label>
                 <input
                   type="url"

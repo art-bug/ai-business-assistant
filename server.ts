@@ -10,9 +10,12 @@ import {
   buildGoogleOAuthUrl,
   createGoogleCalendarEventApi,
   createTodoistTaskApi,
+  DEFAULT_OPENAI_BASE_URL,
   deleteGoogleCalendarEventApi,
   deleteTodoistTaskApi,
+  deriveOpenAiCandidateBaseUrls,
   discoverMcpTools,
+  discoverOpenAiBaseUrlFromMcp,
   exchangeGoogleAuthCode,
   fetchGoogleCalendarEvents,
   fetchOpenAiModels,
@@ -79,7 +82,7 @@ async function startServer() {
   // =========================================================================
   // Settings & Verification
   // =========================================================================
-  app.post('/api/settings/openai', (req, res) => {
+  app.post('/api/settings/openai', async (req, res) => {
     const {
       apiKey,
       openaiBaseUrl,
@@ -130,6 +133,23 @@ async function startServer() {
     if (typeof openaiCheckModel === 'string' && isEchoCheckModelId(openaiCheckModel.trim())) {
       db.settings.openaiCheckModel = openaiCheckModel.trim();
     }
+
+    const activeKey = store.getOpenAiKey();
+    if (
+      store.getOpenAiBaseUrl() === DEFAULT_OPENAI_BASE_URL &&
+      db.settings.openaiMcpServerUrl &&
+      activeKey &&
+      !activeKey.startsWith('sk-')
+    ) {
+      const discovered = await discoverOpenAiBaseUrlFromMcp(
+        db.settings.openaiMcpServerUrl,
+        activeKey,
+      );
+      if (discovered) {
+        db.settings.openaiBaseUrl = discovered;
+      }
+    }
+
     store.saveDb();
     store.addLog({
       module: 'settings',
@@ -211,13 +231,52 @@ async function startServer() {
       ? db.settings.openaiCheckModel
       : 'gpt-6-luna';
     db.settings.openaiCheckModel = modelToVerify;
-    const baseUrlToUse = store.getOpenAiBaseUrl();
-    const result = await verifyOpenAiEcho(keyToUse, modelToVerify, baseUrlToUse);
+
+    let baseUrlToUse = store.getOpenAiBaseUrl();
+    if (
+      baseUrlToUse === DEFAULT_OPENAI_BASE_URL &&
+      db.settings.openaiMcpServerUrl &&
+      !keyToUse.startsWith('sk-')
+    ) {
+      const discovered = await discoverOpenAiBaseUrlFromMcp(
+        db.settings.openaiMcpServerUrl,
+        keyToUse,
+      );
+      if (discovered) {
+        baseUrlToUse = discovered;
+        db.settings.openaiBaseUrl = discovered;
+      }
+    }
 
     try {
       await fetchOpenAiModels(keyToUse, baseUrlToUse);
     } catch {
       // Optional model discovery if /models is supported
+    }
+
+    let result = await verifyOpenAiEcho(keyToUse, modelToVerify, baseUrlToUse);
+
+    if (
+      !result.ok &&
+      result.statusCode === 401 &&
+      baseUrlToUse === DEFAULT_OPENAI_BASE_URL &&
+      db.settings.openaiMcpServerUrl
+    ) {
+      const candidates = deriveOpenAiCandidateBaseUrls(db.settings.openaiMcpServerUrl);
+      for (const candidate of candidates) {
+        try {
+          await fetchOpenAiModels(keyToUse, candidate);
+        } catch {
+          // ignore
+        }
+        const retry = await verifyOpenAiEcho(keyToUse, modelToVerify, candidate);
+        if (retry.ok) {
+          baseUrlToUse = candidate;
+          db.settings.openaiBaseUrl = candidate;
+          result = retry;
+          break;
+        }
+      }
     }
 
     let mcpSuffix = '';

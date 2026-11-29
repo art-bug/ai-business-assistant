@@ -55,6 +55,57 @@ export function createOpenAiClient(apiKeyOverride?: string, baseUrlOverride?: st
     : new OpenAI({ apiKey });
 }
 
+export function deriveOpenAiCandidateBaseUrls(mcpUrl: string): string[] {
+  const trimmed = mcpUrl.trim();
+  if (!trimmed) return [];
+  let parsed: URL;
+  try {
+    parsed = assertPublicHttpUrl(trimmed, 'MCP-сервер');
+  } catch {
+    return [];
+  }
+  const pathNoMcp = parsed.pathname.replace(/\/mcp\/?$/i, '').replace(/\/+$/, '');
+  const rawCandidates = [
+    pathNoMcp ? `${parsed.origin}${pathNoMcp}/v1` : '',
+    `${parsed.origin}/v1`,
+    `${parsed.origin}/api/v1`,
+    `${parsed.origin}/openai/v1`,
+    pathNoMcp ? `${parsed.origin}${pathNoMcp}` : '',
+  ].filter(Boolean);
+  return Array.from(new Set(rawCandidates)).filter(
+    (u) => u !== DEFAULT_OPENAI_BASE_URL,
+  );
+}
+
+export async function discoverOpenAiBaseUrlFromMcp(
+  mcpUrl: string,
+  apiKey: string,
+): Promise<string | null> {
+  const cleanKey = apiKey.trim();
+  if (!mcpUrl.trim() || !cleanKey) return null;
+  const candidates = deriveOpenAiCandidateBaseUrls(mcpUrl);
+  for (const candidate of candidates) {
+    try {
+      const res = await fetch(`${candidate}/models`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${cleanKey}`,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) continue;
+      const body = (await res.json()) as { data?: unknown };
+      if (Array.isArray(body?.data) || Array.isArray(body)) {
+        return candidate;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
+}
+
 export async function fetchOpenAiModels(
   apiKeyOverride?: string,
   baseUrlOverride?: string,
@@ -83,6 +134,7 @@ export async function verifyOpenAiEcho(
   ok: boolean;
   message: string;
   echoReply?: string;
+  statusCode?: number;
   promptTokens: number;
   completionTokens: number;
   durationSec: number;
@@ -93,6 +145,13 @@ export async function verifyOpenAiEcho(
   const client = createOpenAiClient(apiKey, effectiveBaseUrl);
   const echoToken = `ECHO_OK_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 
+  const available = store.getDb().settings.openaiAvailableModels || [];
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const matchedModel =
+    available.find((m) => m === modelName) ||
+    available.find((m) => norm(m) === norm(modelName)) ||
+    modelName;
+
   try {
     let reply = '';
     let promptTokens = 0;
@@ -100,7 +159,7 @@ export async function verifyOpenAiEcho(
 
     try {
       const resp = await client.chat.completions.create({
-        model: modelName,
+        model: matchedModel,
         messages: [
           {
             role: 'system',
@@ -120,7 +179,7 @@ export async function verifyOpenAiEcho(
       }
       try {
         const resp = await client.chat.completions.create({
-          model: modelName,
+          model: matchedModel,
           messages: [
             {
               role: 'system',
@@ -138,7 +197,7 @@ export async function verifyOpenAiEcho(
           throw secondErr;
         }
         const resp = await client.responses.create({
-          model: modelName,
+          model: matchedModel,
           instructions: 'You are an echo verification endpoint. Repeat the exact user token.',
           input: echoToken,
           max_output_tokens: 64,
@@ -151,19 +210,19 @@ export async function verifyOpenAiEcho(
 
     const durationMs = Date.now() - started;
     const durationSec = roundDurationSec(durationMs);
-    const costUsd = calculateCostUsd(modelName, promptTokens, completionTokens);
+    const costUsd = calculateCostUsd(matchedModel, promptTokens, completionTokens);
     const matched = reply.includes(echoToken);
 
     store.addLog({
       module: 'settings',
-      actionType: `Проверка OpenAI (${modelName})`,
+      actionType: `Проверка OpenAI (${matchedModel})`,
       decisionSummary: matched
-        ? `Эхо-запрос к ${modelName} успешно подтвержден (${effectiveBaseUrl})`
-        : `Ответ получен от ${modelName}: «${reply.slice(0, 60)}»`,
-      reasoningSummary: `Отправлен контрольный эхо-токен ${echoToken} на модель ${modelName} (${effectiveBaseUrl}).`,
+        ? `Эхо-запрос к ${matchedModel} успешно подтвержден (${effectiveBaseUrl})`
+        : `Ответ получен от ${matchedModel}: «${reply.slice(0, 60)}»`,
+      reasoningSummary: `Отправлен контрольный эхо-токен ${echoToken} на модель ${matchedModel} (${effectiveBaseUrl}).`,
       toolsCalledRu: ['Проверка доступа OpenAI'],
       status: 'success',
-      model: modelName,
+      model: matchedModel,
       promptTokens,
       completionTokens,
       totalTokens: promptTokens + completionTokens,
@@ -174,8 +233,8 @@ export async function verifyOpenAiEcho(
     return {
       ok: true,
       message: matched
-        ? `Модель ${modelName} ответила корректно: "${reply}"`
-        : `Ответ получен (${modelName}): "${reply}"`,
+        ? `Модель ${matchedModel} ответила корректно: "${reply}"`
+        : `Ответ получен (${matchedModel}): "${reply}"`,
       echoReply: reply,
       promptTokens,
       completionTokens,
@@ -184,15 +243,21 @@ export async function verifyOpenAiEcho(
     };
   } catch (err) {
     const durationSec = roundDurationSec(Date.now() - started);
-    const errMsg = err instanceof Error ? err.message : String(err);
+    const statusCode = (err as { status?: number })?.status;
+    const rawErrMsg = err instanceof Error ? err.message : String(err);
+    const baseHint =
+      statusCode === 401 && effectiveBaseUrl === DEFAULT_OPENAI_BASE_URL
+        ? ' (Запрос отправлен на стандартный https://api.openai.com/v1 — для токена стороннего AI-шлюза укажите его OpenAI API Base URL, обычно https://.../v1)'
+        : '';
+    const errMsg = `${rawErrMsg}${baseHint}`;
     store.addLog({
       module: 'settings',
-      actionType: `Проверка OpenAI (${modelName})`,
-      decisionSummary: `Ошибка проверки модели ${modelName}`,
-      reasoningSummary: `${errMsg} (Base URL: ${effectiveBaseUrl})`,
+      actionType: `Проверка OpenAI (${matchedModel})`,
+      decisionSummary: `Ошибка проверки модели ${matchedModel}`,
+      reasoningSummary: `${rawErrMsg} (Base URL: ${effectiveBaseUrl})`,
       toolsCalledRu: ['Проверка доступа OpenAI'],
       status: 'error',
-      model: modelName,
+      model: matchedModel,
       promptTokens: 0,
       completionTokens: 0,
       totalTokens: 0,
@@ -202,6 +267,7 @@ export async function verifyOpenAiEcho(
     return {
       ok: false,
       message: errMsg,
+      statusCode,
       promptTokens: 0,
       completionTokens: 0,
       durationSec,
