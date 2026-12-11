@@ -740,6 +740,7 @@ async function startServer() {
         model: typeof model === 'string' ? model.trim() : undefined,
         reasoningEffort: isReasoningEffort(reasoningEffort) ? reasoningEffort : undefined,
         selectedTelegramChatId: parsedTgChatId,
+        excludeMessageId: userMessage.id,
       });
       db.messages[chat.id].push(result.assistantMessage);
       chat.updatedAt = new Date().toISOString();
@@ -769,8 +770,12 @@ async function startServer() {
         ],
       };
       db.messages[chat.id].push(errReply);
+      const errModule =
+        chat.kind === 'tool' && chat.toolId
+          ? (chat.toolId as 'tasks' | 'calendar' | 'documents' | 'meetings' | 'telegram')
+          : 'chat';
       store.addLog({
-        module: 'chat',
+        module: errModule,
         actionType: 'Ошибка ответа OpenAI',
         decisionSummary: `Сбой диалога «${chat.title}»`,
         reasoningSummary: errMsg,
@@ -1174,6 +1179,7 @@ async function startServer() {
           model: typeof model === 'string' && isDialogModelId(model.trim()) ? model.trim() : undefined,
           reasoningEffort: isReasoningEffort(reasoningEffort) ? reasoningEffort : undefined,
           selectedTelegramChatId: chatId,
+          excludeMessageId: userMessage.id,
         });
         db.messages[tgChat.id].push(result.assistantMessage);
         tgChat.updatedAt = new Date().toISOString();

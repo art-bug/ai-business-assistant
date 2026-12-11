@@ -6,6 +6,10 @@ import type {
   ChatCompletionTool,
 } from 'openai/resources/chat/completions';
 import type {
+  Response as OpenAiResponse,
+  ResponseCreateParamsNonStreaming,
+} from 'openai/resources/responses/responses';
+import type {
   ChatMessage,
   ChatSession,
   DocumentItem,
@@ -24,6 +28,7 @@ import {
   createTodoistTaskApi,
   discoverMcpTools,
   fetchGoogleCalendarEvents,
+  fetchOpenAiModels,
   fetchPublicGoogleDocument,
   fetchTodoistWorkspaceData,
   invokeMcpTool,
@@ -354,7 +359,7 @@ const AGENT_TOOLS: ChatCompletionTool[] = [
                 },
                 required: { type: 'boolean' },
                 placeholder: { type: 'string' },
-                defaultValue: { type: ['string', 'number', 'boolean'] },
+                defaultValue: { type: 'string', description: 'Значение по умолчанию' },
                 min: { type: 'number' },
                 max: { type: 'number' },
                 step: { type: 'number' },
@@ -473,16 +478,22 @@ function summarizeToolOutcomeRu(toolName: string, result: unknown): string {
 }
 
 function buildWeekDatesHint(): string {
-  const daysRu = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
+  const daysRu = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
   const now = new Date();
   const lines: string[] = [];
   for (let i = 0; i < 8; i++) {
     const d = new Date(now.getTime() + i * 86_400_000);
     const isoDate = d.toISOString().slice(0, 10);
     const dayName = daysRu[d.getDay()];
-    lines.push(`${i === 0 ? 'сегодня' : i === 1 ? 'завтра' : `+${i} дн.`} = ${isoDate} (${dayName})`);
+    lines.push(
+      i === 0
+        ? `сегодня=${isoDate}(${dayName})`
+        : i === 1
+          ? `завтра=${isoDate}(${dayName})`
+          : `${isoDate.slice(5)}(${dayName})`,
+    );
   }
-  return lines.join('; ');
+  return lines.join(', ');
 }
 
 function resolveGatewayModelId(requested: string, availableModels?: string[]): string {
@@ -491,8 +502,69 @@ function resolveGatewayModelId(requested: string, availableModels?: string[]): s
   if (availableModels.includes(clean)) return clean;
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   const target = norm(clean);
-  const found = availableModels.find((m) => norm(m) === target);
+  const found =
+    availableModels.find((m) => norm(m) === target) ||
+    availableModels.find((m) => m.toLowerCase().endsWith(`/${clean.toLowerCase()}`)) ||
+    availableModels.find((m) => norm(m).endsWith(target));
   return found || clean;
+}
+
+function sanitizeToolSchema(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { type: 'object', properties: {} };
+  }
+  const clone = { ...(raw as Record<string, unknown>) };
+  delete clone.$schema;
+  delete clone.$id;
+  if (Array.isArray(clone.type)) {
+    const nonNull = clone.type.filter((t) => typeof t === 'string' && t !== 'null');
+    clone.type = typeof nonNull[0] === 'string' ? nonNull[0] : 'string';
+  }
+  if (clone.type === 'object' || clone.properties) {
+    clone.type = 'object';
+    const rawProps =
+      clone.properties && typeof clone.properties === 'object' && !Array.isArray(clone.properties)
+        ? (clone.properties as Record<string, unknown>)
+        : {};
+    const nextProps: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rawProps)) {
+      nextProps[k] = sanitizeToolSchema(v);
+    }
+    clone.properties = nextProps;
+  }
+  if (clone.items) {
+    clone.items = sanitizeToolSchema(clone.items);
+  }
+  return clone;
+}
+
+function sanitizeTurnHistory(
+  turns: Array<{ role: 'user' | 'assistant'; content: string }>,
+  maxTurns: number,
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  // Collapse consecutive same-role entries and drop any leading assistant seed messages
+  const collapsed: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  for (const t of turns) {
+    const text = (t.content || '').trim();
+    if (!text) continue;
+    const prev = collapsed[collapsed.length - 1];
+    if (prev && prev.role === t.role) {
+      if (prev.content !== text) {
+        prev.content = `${prev.content}\n\n${text}`;
+      }
+    } else {
+      collapsed.push({ role: t.role, content: text });
+    }
+  }
+  const sliced = collapsed.slice(-maxTurns);
+  while (sliced.length > 0 && sliced[0].role !== 'user') {
+    sliced.shift();
+  }
+  if (sliced.length > 0 && sliced[sliced.length - 1].role === 'user') {
+    // Trailing user turn is kept only if caller didn't already separate it; callers append current userTurn separately
+    sliced.pop();
+  }
+  return sliced;
 }
 
 export async function runAgentTurn(params: {
@@ -502,6 +574,7 @@ export async function runAgentTurn(params: {
   model?: string;
   reasoningEffort?: ReasoningEffort;
   selectedTelegramChatId?: number;
+  excludeMessageId?: string;
 }): Promise<{
   assistantMessage: ChatMessage;
   updatedTitle?: string;
@@ -510,7 +583,7 @@ export async function runAgentTurn(params: {
   const apiKey = store.getOpenAiKey();
   const db = store.getDb();
   const requestedModel = (params.model || db.settings.openaiModel || 'gpt-6-luna').trim();
-  const model = resolveGatewayModelId(requestedModel, db.settings.openaiAvailableModels);
+  let model = resolveGatewayModelId(requestedModel, db.settings.openaiAvailableModels);
   const reasoningEffort: ReasoningEffort = isReasoningEffort(params.reasoningEffort)
     ? params.reasoningEffort
     : isReasoningEffort(db.settings.reasoningEffort)
@@ -555,7 +628,13 @@ export async function runAgentTurn(params: {
   }
 
   const client = createOpenAiClient(apiKey);
-  const history = (db.messages[params.chat.id] || []).slice(-14);
+  const rawHistory = (db.messages[params.chat.id] || []).filter(
+    (m) => m.id !== params.excludeMessageId,
+  );
+  const history = sanitizeTurnHistory(
+    rawHistory.map((m) => ({ role: m.role, content: m.content })),
+    12,
+  );
 
   const selectedTgGroup =
     params.selectedTelegramChatId !== undefined
@@ -564,18 +643,18 @@ export async function runAgentTurn(params: {
 
   const contextHintMap: Record<string, string> = {
     tasks:
-      'Пользователь находится во вкладке «Задачи». Он может спрашивать про Todoist, просить создать/закрыть задачу или управлять задачами из «Предлагаемые задачи» (например, голосом «вот эту создай, а вторую нет»).',
+      'Вкладка «Задачи»: управляй задачами Todoist и «Предлагаемыми задачами».',
     calendar:
-      'Пользователь находится во вкладке «Календарь». Помогай просматривать и планировать встречи в Google Календаре. При создании встречи уточняй или предлагай форму через propose_interactive_form, если не хватает времени/названия.',
+      'Вкладка «Календарь»: просматривай и создавай события Google Календаря.',
     documents:
-      'Пользователь находится во вкладке «Документы». Помогай искать по RAG-базе, создавать новые plain/rich документы и перечитывать публичные Google-ссылки в реальном времени.',
+      'Вкладка «Документы»: ищи по RAG-базе, создавай документы и читай Google-ссылки.',
     meetings:
-      'Пользователь находится во вкладке «Совещания». Помогай разбирать транскрипты, искать детали прошлых встреч, предлагать создание итоговых документов через propose_interactive_form и связывать решения с задачами.',
+      'Вкладка «Совещания»: разбирай встречи, ищи детали и создавай итоговые документы.',
     telegram: selectedTgGroup
-      ? `Пользователь находится во вкладке «Telegram». Сейчас выбрана группа «${selectedTgGroup.title}» (chatId: ${selectedTgGroup.chatId}). Ты можешь читать переписку (read_telegram_messages), искать по базе знаний (search_knowledge_base), отправлять сообщения от бота в группу (send_telegram_message), анализировать поручения (analyze_telegram_group) и предлагать задачи в Todoist и в Telegram с кнопками (propose_telegram_task).`
-      : 'Пользователь находится во вкладке «Telegram». Используй list_telegram_groups, read_telegram_messages, send_telegram_message, analyze_telegram_group, propose_telegram_task и search_knowledge_base.',
+      ? `Вкладка «Telegram» (выбрана группа «${selectedTgGroup.title}», chatId=${selectedTgGroup.chatId}): работай с перепиской, отправкой, анализом поручений и всеми инструментами (Календарь, Todoist, RAG).`
+      : 'Вкладка «Telegram»: работай с группами Telegram и всеми доступными инструментами (Календарь, Todoist, RAG).',
     general:
-      'Пользователь находится в обычном чате. Если в ответе есть таблицы, сравнения, планы, списки или ссылки — обязательно вызывай publish_workspace_artifact, чтобы они красиво отобразились в правой рабочей области.',
+      'Общий чат: при таблицах, планах и списках вызывай publish_workspace_artifact.',
   };
 
   const scopeHint =
@@ -586,16 +665,10 @@ export async function runAgentTurn(params: {
   const nowIso = new Date().toISOString();
   const weekHint = buildWeekDatesHint();
   const systemPrompt = [
-    'Ты — персональный AI бизнес-ассистент FocusDesk.',
-    `Текущая дата и время (ISO): ${nowIso}. Календарь ближайших дней: ${weekHint}.`,
+    'Ты — AI бизнес-ассистент FocusDesk.',
+    `Дата (ISO): ${nowIso}. Дни: ${weekHint}.`,
     scopeHint,
-    'Правила работы:',
-    '1. Отвечай четко, по делу, без канцелярщины и без рекламных фраз. Язык общения пользователя: ' +
-      (params.language === 'en' ? 'английский (но рассуждения в JSON всегда на русском).' : 'русский.'),
-    '2. У тебя есть полный доступ ко всем инструментам (RAG-база, Todoist, Google Календарь, Документы, Google-ссылки в реальном времени, Совещания, Telegram-группы, Формы, Артефакты).',
-    '3. Если нужно подтверждение пользователя, выбор проекта, уточнение параметров встречи/документа или ввод текста — вызывай инструмент propose_interactive_form.',
-    '4. В итоговом сообщении рассуждения и краткое резюме для журнала ВСЕГДА формируй на русском языке человеческими терминами.',
-    '5. Никогда не придумывай несуществующие задачи Todoist, события календаря или сообщения Telegram: если интеграция не подключена, честно сообщи об этом и предложи подключить ее в Настройках.',
+    `Язык ответа: ${params.language === 'en' ? 'английский' : 'русский'}. Отвечай кратко и по делу, вызывай нужные инструменты (RAG, Todoist, Календарь, Документы, Совещания, Telegram). Не выдумывай данные, если интеграция не настроена.`,
   ].join('\n');
 
   const openAiMessages: ChatCompletionMessageParam[] = [
@@ -633,7 +706,7 @@ export async function runAgentTurn(params: {
           function: {
             name: safeFnName,
             description: mt.description || `Внешний MCP-инструмент ${mt.name}`,
-            parameters: mt.inputSchema || { type: 'object', properties: {} },
+            parameters: sanitizeToolSchema(mt.inputSchema),
           },
         });
       }
@@ -1008,9 +1081,9 @@ export async function runAgentTurn(params: {
     return { toolResult, labelRu };
   };
 
-  const runViaResponsesApi = async () => {
+  const buildCompactTools = () => {
     const mcpNames = Array.from(mcpToolMap.values()).map((m) => m.rawName);
-    const compactTools: Array<{
+    const list: Array<{
       type: 'function';
       name: string;
       description: string;
@@ -1021,13 +1094,19 @@ export async function runAgentTurn(params: {
         type: 'function',
         name: 'workspace_data',
         description:
-          'Поиск по RAG (search_rag), список/создание документов (list_documents, create_document), чтение Google-ссылки (fetch_google_link), совещания (list_meetings).',
+          'Поиск по RAG (search_rag), документы (list_documents, create_document), Google-ссылки (fetch_google_link), совещания (list_meetings).',
         parameters: {
           type: 'object',
           properties: {
             action: {
               type: 'string',
-              enum: ['search_rag', 'list_documents', 'create_document', 'fetch_google_link', 'list_meetings'],
+              enum: [
+                'search_rag',
+                'list_documents',
+                'create_document',
+                'fetch_google_link',
+                'list_meetings',
+              ],
             },
             query: { type: 'string' },
             title: { type: 'string' },
@@ -1045,7 +1124,7 @@ export async function runAgentTurn(params: {
         type: 'function',
         name: 'productivity_actions',
         description:
-          'Задачи Todoist (list_tasks, create_task, complete_task), предложенные со встреч (list_suggested, manage_suggested) и Google Календарь (list_calendar, create_calendar).',
+          'Todoist (list_tasks, create_task, complete_task), предлагаемые задачи (list_suggested, manage_suggested) и Google Календарь (list_calendar, create_calendar).',
         parameters: {
           type: 'object',
           properties: {
@@ -1081,7 +1160,7 @@ export async function runAgentTurn(params: {
         type: 'function',
         name: 'ui_interaction',
         description:
-          'Вывести интерактивную форму подтверждения в чат (mode=form) или таблицу/список/сводку в рабочую область справа (mode=artifact). Передай параметры JSON-строкой в payload_json.',
+          'Форма подтверждения (mode=form) или артефакт справа (mode=artifact). Параметры JSON-строкой в payload_json.',
         parameters: {
           type: 'object',
           properties: {
@@ -1097,7 +1176,7 @@ export async function runAgentTurn(params: {
         type: 'function',
         name: 'telegram_actions',
         description:
-          'Работа с Telegram: list_groups, read_messages, send_message, propose_task (в «Предлагаемые задачи» + кнопки в Telegram), analyze_group.',
+          'Telegram: list_groups, read_messages, send_message, propose_task, analyze_group.',
         parameters: {
           type: 'object',
           properties: {
@@ -1128,10 +1207,10 @@ export async function runAgentTurn(params: {
     ];
 
     if (mcpNames.length > 0) {
-      compactTools.push({
+      list.push({
         type: 'function',
         name: 'external_mcp',
-        description: `Вызов внешнего MCP-инструмента. Доступны: ${mcpNames.join(', ')}.`,
+        description: `Вызов MCP-инструмента: ${mcpNames.join(', ')}.`,
         parameters: {
           type: 'object',
           properties: {
@@ -1144,6 +1223,38 @@ export async function runAgentTurn(params: {
         strict: false,
       });
     }
+    return list;
+  };
+
+  let modelDiscoveredLazily = false;
+  const ensureGatewayModelResolved = async () => {
+    if (modelDiscoveredLazily) return;
+    modelDiscoveredLazily = true;
+    if (db.settings.openaiAvailableModels && db.settings.openaiAvailableModels.length > 0) {
+      return;
+    }
+    try {
+      const discovered = await fetchOpenAiModels(apiKey);
+      if (discovered.length > 0) {
+        model = resolveGatewayModelId(requestedModel, discovered);
+      }
+    } catch {
+      // /models may be unsupported on some endpoints
+    }
+  };
+
+  const runViaResponsesApi = async () => {
+    const compactTools = buildCompactTools();
+    const relaxedCompactTools = compactTools.map((t) => {
+      const paramsCopy = { ...(t.parameters as Record<string, unknown>) };
+      delete paramsCopy.additionalProperties;
+      return {
+        type: 'function' as const,
+        name: t.name,
+        description: t.description,
+        parameters: paramsCopy,
+      };
+    });
 
     const inputItems: Array<Record<string, unknown>> = [
       ...history.slice(-6).map((m) => ({
@@ -1153,29 +1264,131 @@ export async function runAgentTurn(params: {
       { role: 'user', content: params.userText.slice(0, 3000) },
     ];
 
+    const singleTurnTextInput =
+      history.length > 0
+        ? `Контекст:\n${history
+            .slice(-4)
+            .map((m) => `${m.role === 'user' ? 'Пользователь' : 'Ассистент'}: ${m.content.slice(0, 300)}`)
+            .join('\n')}\n\nЗапрос: ${params.userText.slice(0, 2500)}`
+        : params.userText.slice(0, 3000);
+
+    let omitStrictAndToolChoice = false;
+    let useStringInput = false;
+    let disableToolsInResponses = false;
+
     for (let iter = 0; iter < 5; iter++) {
       let resp;
-      try {
-        resp = await client.responses.create({
+      const currentInput =
+        iter === 0 && useStringInput
+          ? singleTurnTextInput
+          : (inputItems as unknown as Parameters<typeof client.responses.create>[0]['input']);
+      const currentTools = disableToolsInResponses
+        ? undefined
+        : omitStrictAndToolChoice
+          ? relaxedCompactTools
+          : compactTools;
+
+      const callResponses = async (opts: {
+        withReasoning: boolean;
+        withMaxTokens: boolean;
+        withToolChoice: boolean;
+        toolsOverride?: typeof compactTools | typeof relaxedCompactTools;
+        inputOverride?: unknown;
+        instructionsText: string;
+      }) => {
+        const payload: Record<string, unknown> = {
           model,
-          instructions: systemPrompt.slice(0, 1800),
-          input: inputItems as unknown as Parameters<typeof client.responses.create>[0]['input'],
-          tools: compactTools as unknown as Parameters<typeof client.responses.create>[0]['tools'],
-          tool_choice: 'auto',
-          reasoning: { effort: reasoningEffort === 'xhigh' ? 'high' : reasoningEffort },
-          max_output_tokens: 1024,
+          instructions: opts.instructionsText,
+          input: opts.inputOverride ?? currentInput,
+        };
+        if (opts.toolsOverride) {
+          payload.tools = opts.toolsOverride;
+          if (opts.withToolChoice) {
+            payload.tool_choice = 'auto';
+          }
+        }
+        if (opts.withReasoning) {
+          payload.reasoning = {
+            effort: reasoningEffort === 'xhigh' ? 'high' : reasoningEffort,
+          };
+        }
+        if (opts.withMaxTokens) {
+          payload.max_output_tokens = 1024;
+        }
+        return (await client.responses.create(
+          payload as unknown as ResponseCreateParamsNonStreaming,
+        )) as OpenAiResponse;
+      };
+
+      try {
+        resp = await callResponses({
+          withReasoning: !omitStrictAndToolChoice,
+          withMaxTokens: !omitStrictAndToolChoice,
+          withToolChoice: !omitStrictAndToolChoice,
+          toolsOverride: currentTools,
+          instructionsText: systemPrompt.slice(0, 1200),
         });
       } catch (rErr) {
         const rStatus = (rErr as { status?: number })?.status;
         if (rStatus !== 400 && rStatus !== 404) throw rErr;
-        resp = await client.responses.create({
-          model,
-          instructions: systemPrompt.slice(0, 1800),
-          input: inputItems as unknown as Parameters<typeof client.responses.create>[0]['input'],
-          tools: compactTools as unknown as Parameters<typeof client.responses.create>[0]['tools'],
-          tool_choice: 'auto',
-          max_output_tokens: 1024,
-        });
+
+        await ensureGatewayModelResolved();
+
+        try {
+          resp = await callResponses({
+            withReasoning: false,
+            withMaxTokens: false,
+            withToolChoice: true,
+            toolsOverride: compactTools,
+            instructionsText: systemPrompt.slice(0, 1000),
+          });
+        } catch (rErr2) {
+          const rStatus2 = (rErr2 as { status?: number })?.status;
+          if (rStatus2 !== 400 && rStatus2 !== 404) throw rErr2;
+
+          omitStrictAndToolChoice = true;
+          try {
+            resp = await callResponses({
+              withReasoning: false,
+              withMaxTokens: false,
+              withToolChoice: false,
+              toolsOverride: relaxedCompactTools,
+              instructionsText: systemPrompt.slice(0, 900),
+            });
+          } catch (rErr3) {
+            const rStatus3 = (rErr3 as { status?: number })?.status;
+            if (iter !== 0 || (rStatus3 !== 400 && rStatus3 !== 404)) throw rErr3;
+
+            useStringInput = true;
+            inputItems.splice(0, inputItems.length, {
+              role: 'user',
+              content: singleTurnTextInput,
+            });
+            try {
+              resp = await callResponses({
+                withReasoning: false,
+                withMaxTokens: false,
+                withToolChoice: false,
+                toolsOverride: relaxedCompactTools,
+                inputOverride: singleTurnTextInput,
+                instructionsText: systemPrompt.slice(0, 700),
+              });
+            } catch (rErr4) {
+              const rStatus4 = (rErr4 as { status?: number })?.status;
+              if (rStatus4 !== 400 && rStatus4 !== 404) throw rErr4;
+
+              disableToolsInResponses = true;
+              resp = await callResponses({
+                withReasoning: false,
+                withMaxTokens: false,
+                withToolChoice: false,
+                inputOverride: singleTurnTextInput,
+                instructionsText:
+                  'Ты — AI бизнес-ассистент FocusDesk. Отвечай кратко и по делу на языке пользователя.',
+              });
+            }
+          }
+        }
       }
 
       totalPromptTokens += resp.usage?.input_tokens ?? 0;
@@ -1292,46 +1505,76 @@ export async function runAgentTurn(params: {
 
   let usedResponsesFallback = false;
   let allowReasoningParam = true;
+  let omitToolChoiceInChat = false;
+  let chatToolMode: 'full' | 'compact' = 'full';
+  const compactChatTools: ChatCompletionTool[] = buildCompactTools().map((ct) => {
+    const paramsCopy = { ...(ct.parameters as Record<string, unknown>) };
+    delete paramsCopy.additionalProperties;
+    return {
+      type: 'function',
+      function: {
+        name: ct.name,
+        description: ct.description,
+        parameters: paramsCopy,
+      },
+    };
+  });
+
   const maxIterations = 6;
   for (let iter = 0; iter < maxIterations; iter++) {
     let resp: ChatCompletion;
+    const toolsForChat = chatToolMode === 'compact' ? compactChatTools : activeTools;
     try {
       const chatPayload: ChatCompletionCreateParamsNonStreaming & {
         reasoning_effort?: ReasoningEffort;
       } = {
         model,
         messages: openAiMessages,
-        tools: activeTools,
-        tool_choice: 'auto',
+        tools: toolsForChat,
       };
+      if (!omitToolChoiceInChat) {
+        chatPayload.tool_choice = 'auto';
+      }
       if (allowReasoningParam) {
         chatPayload.reasoning_effort = reasoningEffort;
       }
       resp = await client.chat.completions.create(chatPayload);
     } catch (chatErr) {
       const status = (chatErr as { status?: number })?.status;
-      if (allowReasoningParam && status === 400) {
+      if (iter === 0 && (status === 400 || status === 404)) {
+        await ensureGatewayModelResolved();
         allowReasoningParam = false;
         try {
           resp = await client.chat.completions.create({
             model,
             messages: openAiMessages,
-            tools: activeTools,
+            tools: toolsForChat,
             tool_choice: 'auto',
           });
         } catch (retryErr) {
           const retryStatus = (retryErr as { status?: number })?.status;
-          if (iter === 0 && (retryStatus === 400 || retryStatus === 404)) {
-            usedResponsesFallback = true;
-            await runViaResponsesApi();
-            break;
+          if (retryStatus === 400 || retryStatus === 404) {
+            chatToolMode = 'compact';
+            omitToolChoiceInChat = true;
+            try {
+              resp = await client.chat.completions.create({
+                model,
+                messages: openAiMessages,
+                tools: compactChatTools,
+              });
+            } catch (compactErr) {
+              const compactStatus = (compactErr as { status?: number })?.status;
+              if (compactStatus === 400 || compactStatus === 404) {
+                usedResponsesFallback = true;
+                await runViaResponsesApi();
+                break;
+              }
+              throw compactErr;
+            }
+          } else {
+            throw retryErr;
           }
-          throw retryErr;
         }
-      } else if (iter === 0 && (status === 400 || status === 404)) {
-        usedResponsesFallback = true;
-        await runViaResponsesApi();
-        break;
       } else {
         throw chatErr;
       }
@@ -1359,7 +1602,71 @@ export async function runAgentTurn(params: {
         } catch {
           args = {};
         }
-        const { toolResult } = await executeToolAction(tc.function.name, args);
+        let targetFnName = tc.function.name;
+        let mappedArgs = args;
+        if (targetFnName === 'workspace_data') {
+          const act = String(args.action || '');
+          const map: Record<string, string> = {
+            search_rag: 'search_knowledge_base',
+            list_documents: 'list_documents',
+            create_document: 'create_document',
+            fetch_google_link: 'fetch_google_link_realtime',
+            list_meetings: 'list_meetings',
+          };
+          targetFnName = map[act] || 'search_knowledge_base';
+        } else if (targetFnName === 'productivity_actions') {
+          const act = String(args.action || '');
+          const map: Record<string, string> = {
+            list_tasks: 'list_todoist_tasks',
+            create_task: 'create_todoist_task',
+            complete_task: 'complete_todoist_task',
+            list_suggested: 'list_suggested_tasks',
+            manage_suggested: 'manage_suggested_tasks',
+            list_calendar: 'list_calendar_events',
+            create_calendar: 'create_calendar_event',
+          };
+          targetFnName = map[act] || 'list_todoist_tasks';
+          mappedArgs = {
+            ...args,
+            content: args.title,
+            task_id: args.id,
+            suggested_task_id: args.id,
+            action: args.decision || 'create',
+            summary: args.title,
+          };
+        } else if (targetFnName === 'ui_interaction') {
+          targetFnName =
+            args.mode === 'form'
+              ? 'propose_interactive_form'
+              : 'publish_workspace_artifact';
+          try {
+            mappedArgs = args.payload_json ? JSON.parse(String(args.payload_json)) : {};
+          } catch {
+            mappedArgs = {};
+          }
+        } else if (targetFnName === 'telegram_actions') {
+          const act = String(args.action || '');
+          const map: Record<string, string> = {
+            list_groups: 'list_telegram_groups',
+            read_messages: 'read_telegram_messages',
+            send_message: 'send_telegram_message',
+            propose_task: 'propose_telegram_task',
+            analyze_group: 'analyze_telegram_group',
+          };
+          targetFnName = map[act] || 'list_telegram_groups';
+        } else if (targetFnName === 'external_mcp') {
+          const requestedName = String(args.tool_name || '');
+          const matchedKey = Array.from(mcpToolMap.entries()).find(
+            ([, v]) => v.rawName === requestedName,
+          )?.[0];
+          targetFnName = matchedKey || `mcp__${requestedName}`;
+          try {
+            mappedArgs = args.arguments_json ? JSON.parse(String(args.arguments_json)) : {};
+          } catch {
+            mappedArgs = {};
+          }
+        }
+        const { toolResult } = await executeToolAction(targetFnName, mappedArgs);
         openAiMessages.push({
           role: 'tool',
           tool_call_id: tc.id,
@@ -1502,7 +1809,10 @@ export async function analyzeUploadedMeeting(params: {
 }): Promise<MeetingItem> {
   const db = store.getDb();
   const apiKey = store.getOpenAiKey();
-  const model = db.settings.openaiModel || 'gpt-4o';
+  const model = resolveGatewayModelId(
+    db.settings.openaiModel || 'gpt-6-luna',
+    db.settings.openaiAvailableModels,
+  );
   const started = Date.now();
   const meetingId = `mtg-${crypto.randomUUID().slice(0, 8)}`;
 
@@ -2016,9 +2326,19 @@ export async function handleTelegramDirectBotMessage(
   let pTok = 0;
   let cTok = 0;
 
-  const recentHistory = getTelegramGroupMessages(chatId)
+  const recentHistoryRaw = getTelegramGroupMessages(chatId)
     .slice(-10)
     .filter((m) => m.id !== incomingMsg.id);
+  const recentHistory = sanitizeTurnHistory(
+    [
+      ...recentHistoryRaw.map((m) => ({
+        role: (m.fromBot ? 'assistant' : 'user') as 'user' | 'assistant',
+        content: m.fromBot ? m.text : `${m.senderName}: ${m.text}`,
+      })),
+      { role: 'user' as const, content: `${incomingMsg.senderName}: ${incomingMsg.text}` },
+    ],
+    8,
+  );
 
   const botTools = AGENT_TOOLS.filter((t) =>
     [
@@ -2041,21 +2361,17 @@ export async function handleTelegramDirectBotMessage(
 
   const systemPrompt = [
     'Ты — AI-ассистент FocusDesk в Telegram.',
-    `Текущая дата и время (ISO): ${new Date().toISOString()}. Календарь ближайших дней: ${buildWeekDatesHint()}.`,
-    `Текущий чат Telegram: «${group?.title || chatId}» (chatId: ${chatId}).`,
-    'Правила:',
-    '1. Если пользователь просит создать/добавить задачу (например «Создай задачу подготовить отчёт к пятнице») — ОБЯЗАТЕЛЬНО вызови create_todoist_task с точным названием и вычисленной датой YYYY-MM-DD (используй календарь ближайших дней выше). После вызова инструмента кратко подтверди создание задачи.',
-    '2. Если пользователь просит предложить задачу на согласование с кнопками — вызови propose_telegram_task с текущим chat_id.',
-    '3. Если пользователь задаёт вопрос по перепискам Telegram, документам или совещаниям — обязательно используй search_knowledge_base или read_telegram_messages.',
-    '4. Отвечай кратко, по делу, на русском языке, без лишнего markdown-мусора.',
+    `Дата (ISO): ${new Date().toISOString()}. Дни: ${buildWeekDatesHint()}.`,
+    `Чат Telegram: «${group?.title || chatId}» (chatId=${chatId}).`,
+    'Если просят создать задачу (например «Создай задачу ... к пятнице») — вызови create_todoist_task с названием и датой YYYY-MM-DD. Если просят предложить задачу на согласование — вызови propose_telegram_task. Отвечай кратко на русском.',
   ].join('\n');
 
   const messages: ChatCompletionMessageParam[] = [
     { role: 'system', content: systemPrompt },
     ...recentHistory.map(
       (m): ChatCompletionMessageParam => ({
-        role: m.fromBot ? 'assistant' : 'user',
-        content: m.fromBot ? m.text : `${m.senderName}: ${m.text}`,
+        role: m.role,
+        content: m.content,
       }),
     ),
     { role: 'user', content: `${incomingMsg.senderName}: ${incomingMsg.text}` },
@@ -2287,21 +2603,41 @@ export async function handleTelegramDirectBotMessage(
 
     const inputItems: Array<Record<string, unknown>> = [
       ...recentHistory.slice(-6).map((m) => ({
-        role: m.fromBot ? 'assistant' : 'user',
-        content: m.text.slice(0, 1000),
+        role: m.role,
+        content: m.content.slice(0, 1000),
       })),
       { role: 'user', content: `${incomingMsg.senderName}: ${incomingMsg.text}` },
     ];
 
+    let relaxBotTools = false;
     for (let iter = 0; iter < 4; iter++) {
-      const rResp = await client.responses.create({
-        model,
-        instructions: systemPrompt.slice(0, 1800),
-        input: inputItems as unknown as Parameters<typeof client.responses.create>[0]['input'],
-        tools: compactBotTools as unknown as Parameters<typeof client.responses.create>[0]['tools'],
-        tool_choice: 'auto',
-        max_output_tokens: 700,
+      const relaxedCompactBotTools = compactBotTools.map((t) => {
+        const p = { ...(t.parameters as Record<string, unknown>) };
+        delete p.additionalProperties;
+        return { type: t.type, name: t.name, description: t.description, parameters: p };
       });
+      let rResp;
+      try {
+        rResp = await client.responses.create({
+          model,
+          instructions: systemPrompt.slice(0, 1000),
+          input: inputItems as unknown as Parameters<typeof client.responses.create>[0]['input'],
+          tools: (relaxBotTools
+            ? relaxedCompactBotTools
+            : compactBotTools) as unknown as Parameters<typeof client.responses.create>[0]['tools'],
+          ...(relaxBotTools ? {} : { tool_choice: 'auto' as const, max_output_tokens: 700 }),
+        });
+      } catch (botRErr) {
+        const bStatus = (botRErr as { status?: number })?.status;
+        if (bStatus !== 400 && bStatus !== 404) throw botRErr;
+        relaxBotTools = true;
+        rResp = await client.responses.create({
+          model,
+          instructions: systemPrompt.slice(0, 900),
+          input: inputItems as unknown as Parameters<typeof client.responses.create>[0]['input'],
+          tools: relaxedCompactBotTools as unknown as Parameters<typeof client.responses.create>[0]['tools'],
+        });
+      }
       pTok += rResp.usage?.input_tokens ?? 0;
       cTok += rResp.usage?.output_tokens ?? 0;
       const outputs = (rResp.output || []) as Array<{
