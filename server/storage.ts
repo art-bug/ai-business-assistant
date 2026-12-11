@@ -538,7 +538,7 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
           durationSec: 1.9,
           costUsd: 0.00605,
           costRub: convertUsdToRub(0.00605),
-          model: 'gpt-4o',
+          model: 'gpt-6-luna',
         },
       },
     ],
@@ -584,7 +584,7 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
           durationSec: 1.4,
           costUsd: 0.00408,
           costRub: convertUsdToRub(0.00408),
-          model: 'gpt-4o',
+          model: 'gpt-6-luna',
         },
       },
     ],
@@ -687,7 +687,7 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
         'Выделены ключевые договоренности, проверено отсутствие дублей в задачах, сформированы предложения в Задачи и в чат Совещаний.',
       toolsCalledRu: ['Расшифровка аудио', 'Индексация в RAG', 'Генерация предложений задач'],
       status: 'success',
-      model: 'gpt-4o',
+      model: 'gpt-6-terra',
       promptTokens: 2450,
       completionTokens: 680,
       totalTokens: 3130,
@@ -724,7 +724,7 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
         'Найден документ бюджета через RAG, статьи расходов нормализованы в таблицу с долями и контрольными точками.',
       toolsCalledRu: ['Поиск по базе знаний (RAG)', 'Публикация материалов в рабочей области'],
       status: 'success',
-      model: 'gpt-4o',
+      model: 'gpt-6-luna',
       promptTokens: 1140,
       completionTokens: 320,
       totalTokens: 1460,
@@ -742,7 +742,7 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
         'Поиск в векторном индексе по запросу правил 2026 года, извлечены ограничения по сумме 200 тыс. ₽ и NDA.',
       toolsCalledRu: ['Поиск по базе знаний (RAG)'],
       status: 'success',
-      model: 'gpt-4o',
+      model: 'gpt-6-luna',
       promptTokens: 890,
       completionTokens: 185,
       totalTokens: 1075,
@@ -857,6 +857,12 @@ class WorkspaceStore {
 
   private ensureTelegramDefaults(): void {
     let changed = false;
+    for (const log of this.db.logs || []) {
+      if (log.id.startsWith('log-seed-') && log.model === 'gpt-4o') {
+        log.model = log.id === 'log-seed-1' ? 'gpt-6-terra' : 'gpt-6-luna';
+        changed = true;
+      }
+    }
     if (!Array.isArray(this.db.telegramGroups)) {
       this.db.telegramGroups = [];
       changed = true;
