@@ -1,13 +1,55 @@
 import type {
+  ApiProviderId,
   DialogModelId,
   EchoCheckModelId,
   Language,
+  ModelProviderId,
   ReasoningEffort,
   SttProvider,
 } from './types';
 
+export const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
+export const DEFAULT_GOOGLE_BASE_URL =
+  'https://generativelanguage.googleapis.com/v1beta/openai';
+
+export interface ApiProviderPreset {
+  id: 'openai' | 'google';
+  label: string;
+  baseUrl: string;
+}
+
+export const API_PROVIDER_PRESETS: ApiProviderPreset[] = [
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    baseUrl: DEFAULT_OPENAI_BASE_URL,
+  },
+  {
+    id: 'google',
+    label: 'Google',
+    baseUrl: DEFAULT_GOOGLE_BASE_URL,
+  },
+];
+
+export function normalizeBaseUrl(url?: string): string {
+  return (url || '').trim().replace(/\/+$/, '');
+}
+
+export function detectApiProvider(baseUrl?: string): ApiProviderId {
+  const clean = normalizeBaseUrl(baseUrl).toLowerCase();
+  if (!clean || clean === DEFAULT_OPENAI_BASE_URL.toLowerCase()) {
+    return 'openai';
+  }
+  if (clean === DEFAULT_GOOGLE_BASE_URL.toLowerCase()) {
+    return 'google';
+  }
+  return 'custom';
+}
+
 export interface DialogModelMeta {
   id: DialogModelId;
+  provider: ModelProviderId;
+  providerLabel: string;
   labelRu: string;
   labelEn: string;
   tierRu: string;
@@ -15,29 +57,11 @@ export interface DialogModelMeta {
 }
 
 export const DIALOG_MODELS: DialogModelMeta[] = [
-  {
-    id: 'gpt-6-luna',
-    labelRu: 'GPT-6 Luna',
-    labelEn: 'GPT-6 Luna',
-    tierRu: 'Быстрая · базовые задачи',
-    tierEn: 'Fast · everyday tasks',
-  },
-  {
-    id: 'gpt-6-terra',
-    labelRu: 'GPT-6 Terra',
-    labelEn: 'GPT-6 Terra',
-    tierRu: 'Сбалансированная',
-    tierEn: 'Balanced',
-  },
-  {
-    id: 'gpt-6-sol',
-    labelRu: 'GPT-6 Sol',
-    labelEn: 'GPT-6 Sol',
-    tierRu: 'Флагман · сложный анализ',
-    tierEn: 'Flagship · complex work',
-  },
+  // OpenAI fresh default set (newest version first, light -> heavy within version)
   {
     id: 'gpt-6.2-luna',
+    provider: 'openai',
+    providerLabel: 'OpenAI',
     labelRu: 'GPT-6.2 Luna',
     labelEn: 'GPT-6.2 Luna',
     tierRu: 'Быстрая · повседневные задачи',
@@ -45,6 +69,8 @@ export const DIALOG_MODELS: DialogModelMeta[] = [
   },
   {
     id: 'gpt-6.2-terra',
+    provider: 'openai',
+    providerLabel: 'OpenAI',
     labelRu: 'GPT-6.2 Terra',
     labelEn: 'GPT-6.2 Terra',
     tierRu: 'Универсальная · высокая точность',
@@ -52,10 +78,85 @@ export const DIALOG_MODELS: DialogModelMeta[] = [
   },
   {
     id: 'gpt-6.2-sol',
+    provider: 'openai',
+    providerLabel: 'OpenAI',
     labelRu: 'GPT-6.2 Sol',
     labelEn: 'GPT-6.2 Sol',
     tierRu: 'Максимум точности · сложные задачи',
     tierEn: 'Peak reasoning · complex tasks',
+  },
+  {
+    id: 'gpt-6-luna',
+    provider: 'openai',
+    providerLabel: 'OpenAI',
+    labelRu: 'GPT-6 Luna',
+    labelEn: 'GPT-6 Luna',
+    tierRu: 'Быстрая · базовые задачи',
+    tierEn: 'Fast · everyday tasks',
+  },
+  {
+    id: 'gpt-6-terra',
+    provider: 'openai',
+    providerLabel: 'OpenAI',
+    labelRu: 'GPT-6 Terra',
+    labelEn: 'GPT-6 Terra',
+    tierRu: 'Сбалансированная',
+    tierEn: 'Balanced',
+  },
+  {
+    id: 'gpt-6-sol',
+    provider: 'openai',
+    providerLabel: 'OpenAI',
+    labelRu: 'GPT-6 Sol',
+    labelEn: 'GPT-6 Sol',
+    tierRu: 'Флагман · сложный анализ',
+    tierEn: 'Flagship · complex work',
+  },
+  // Google fresh default set (newest version first, light -> heavy within version)
+  {
+    id: 'gemini-4-argon',
+    provider: 'google',
+    providerLabel: 'Google',
+    labelRu: 'Gemini 4 Argon',
+    labelEn: 'Gemini 4 Argon',
+    tierRu: 'Быстрая · точный анализ',
+    tierEn: 'Fast · crisp reasoning',
+  },
+  {
+    id: 'gemini-4-hydrogen',
+    provider: 'google',
+    providerLabel: 'Google',
+    labelRu: 'Gemini 4 Hydrogen',
+    labelEn: 'Gemini 4 Hydrogen',
+    tierRu: 'Универсальная · высокая точность',
+    tierEn: 'All-round · high accuracy',
+  },
+  {
+    id: 'gemini-4-neon',
+    provider: 'google',
+    providerLabel: 'Google',
+    labelRu: 'Gemini 4 Neon',
+    labelEn: 'Gemini 4 Neon',
+    tierRu: 'Флагман · сложный анализ',
+    tierEn: 'Flagship · complex work',
+  },
+  {
+    id: 'gemini-4-carbon',
+    provider: 'google',
+    providerLabel: 'Google',
+    labelRu: 'Gemini 4 Carbon',
+    labelEn: 'Gemini 4 Carbon',
+    tierRu: 'Максимум точности · сложные задачи',
+    tierEn: 'Peak reasoning · complex tasks',
+  },
+  {
+    id: 'gemini-3.5-flash',
+    provider: 'google',
+    providerLabel: 'Google',
+    labelRu: 'Gemini 3.5 Flash',
+    labelEn: 'Gemini 3.5 Flash',
+    tierRu: 'Быстрая · повседневные задачи',
+    tierEn: 'Fast · daily tasks',
   },
 ];
 
@@ -65,6 +166,8 @@ export interface ReasoningMeta {
   shortRu: string;
   labelEn: string;
   shortEn: string;
+  hintRu?: string;
+  hintEn?: string;
   descRu: string;
   descEn: string;
 }
@@ -108,14 +211,24 @@ export const REASONING_LEVELS: ReasoningMeta[] = [
   },
 ];
 
-export const ECHO_CHECK_MODELS: Array<{
-  id: EchoCheckModelId;
-  labelRu: string;
-  labelEn: string;
-}> = [
-  { id: 'gpt-6-luna', labelRu: 'GPT-6 Luna', labelEn: 'GPT-6 Luna' },
-  { id: 'gpt-6.2-luna', labelRu: 'GPT-6.2 Luna', labelEn: 'GPT-6.2 Luna' },
-];
+export type ProviderReasoningStyle =
+  | 'openai_codex'
+  | 'google_thinking'
+  | 'anthropic_thinking'
+  | 'deepseek_toggle'
+  | 'xai_levels'
+  | 'qwen_toggle'
+  | 'generic_toggle';
+
+export interface ProviderReasoningSpec {
+  provider: ModelProviderId;
+  supported: boolean;
+  uiStyle: ProviderReasoningStyle;
+  titleRu: string;
+  titleEn: string;
+  defaultEffort: ReasoningEffort;
+  options: ReasoningMeta[];
+}
 
 export const STT_PROVIDERS: Array<{
   id: SttProvider;
@@ -140,25 +253,1079 @@ export const STT_PROVIDERS: Array<{
   },
 ];
 
-export function isDialogModelId(val: unknown): val is DialogModelId {
-  return DIALOG_MODELS.some((m) => m.id === val);
+const NON_CHAT_PROVIDER_PATTERN =
+  /^(~|black-forest-labs\/|elevenlabs\/|deepgram\/|assemblyai\/|heygen\/|recraft\/|runway\/|meshy\/|tripo3d\/|hyper3d\/|voyageai\/|sentence-transformers\/|intfloat\/|baai\/|canopylabs\/|krea\/|sourceful\/|kwaivgi\/|thenlper\/)/i;
+
+const NON_CHAT_MODEL_PATTERN =
+  /(embedding|embed-|rerank|whisper|transcribe|\btts\b|speech|dall-e|moderation|realtime|sora|audio|video|flux|seedream|seedance|seed3d|\bveo-|\blyria|\bchirp|nano-banana|grok-stt|imagine-video|happywan|happyhorse|\bwan-\d|safeguard|orpheus|upscale|-edit$|nemotron|voyage-|mai-voice|trellis-|-asr-|parakeet-|-stt\b|kokoro-|\bcsm-|hunyuan-3d|hy-world|-guard-|-decisions\b|-decision-|-decider-|(?:^|[-_/.:])astra(?:$|[-_/.:]))/i;
+
+const LIGHTWEIGHT_MODEL_PATTERN =
+  /(?:^|[-_/.])(luna|nano|mini|lite|flash|haiku|micro|small|argon)(?:$|[-_/.])/i;
+
+const EXCLUDE_ECHO_PATTERN =
+  /(?:^|[-_/.])(pro|max|heavy|extended|codex|decisions|decision|vision|customtools|preview|multi-agent|omni|4o|\d{4})(?:$|[-_/.])/i;
+
+const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
+  openai: 'OpenAI',
+  google: 'Google',
+  models: 'Google',
+  anthropic: 'Anthropic',
+  deepseek: 'DeepSeek',
+  'x-ai': 'xAI',
+  xai: 'xAI',
+  qwen: 'Qwen',
+  mistralai: 'Mistral',
+  'meta-llama': 'Meta',
+  meta: 'Meta',
+  perplexity: 'Perplexity',
+  moonshotai: 'Moonshot',
+  cohere: 'Cohere',
+  amazon: 'Amazon',
+  microsoft: 'Microsoft',
+  nvidia: 'NVIDIA',
+  yandex: 'Yandex',
+  sber: 'Sber',
+  'z-ai': 'Z.ai',
+  minimax: 'MiniMax',
+  tencent: 'Tencent',
+  alibaba: 'Alibaba',
+  baidu: 'Baidu',
+  stepfun: 'StepFun',
+  xiaomi: 'Xiaomi',
+};
+
+const PROVIDER_SORT_PRIORITY: Record<string, number> = {
+  OpenAI: 1,
+  Google: 2,
+  Anthropic: 3,
+  DeepSeek: 4,
+  xAI: 5,
+  Qwen: 6,
+  Mistral: 7,
+  Meta: 8,
+  Perplexity: 9,
+  Yandex: 10,
+  Sber: 11,
+};
+
+export function isValidModelId(val: unknown): val is string {
+  return typeof val === 'string' && val.trim().length > 0 && val.trim().length <= 160;
 }
 
-export function isReasoningEffort(val: unknown): val is ReasoningEffort {
-  return REASONING_LEVELS.some((r) => r.id === val);
+export function isDialogModelId(val: unknown): val is DialogModelId {
+  return isValidModelId(val);
 }
 
 export function isEchoCheckModelId(val: unknown): val is EchoCheckModelId {
-  return ECHO_CHECK_MODELS.some((m) => m.id === val);
+  return isValidModelId(val);
+}
+
+export function isReasoningEffort(val: unknown): val is ReasoningEffort {
+  return (
+    val === 'off' ||
+    val === 'low' ||
+    val === 'medium' ||
+    val === 'high' ||
+    val === 'xhigh'
+  );
+}
+
+export function isChatCapableModelId(rawId: string): boolean {
+  const clean = (rawId || '').trim();
+  if (!clean) return false;
+  if (NON_CHAT_PROVIDER_PATTERN.test(clean)) return false;
+  if (NON_CHAT_MODEL_PATTERN.test(clean)) return false;
+  return true;
+}
+
+export function detectModelProvider(
+  modelId?: string,
+  baseUrl?: string,
+): ModelProviderId {
+  const raw = (modelId || '').trim().toLowerCase();
+  if (raw.includes('/')) {
+    const prefix = raw.split('/')[0];
+    if (prefix === 'openai') return 'openai';
+    if (prefix === 'google' || prefix === 'models') return 'google';
+    if (prefix === 'anthropic') return 'anthropic';
+    if (prefix === 'deepseek') return 'deepseek';
+    if (prefix === 'x-ai' || prefix === 'xai') return 'xai';
+    if (prefix === 'qwen') return 'qwen';
+    return 'other';
+  }
+  if (/^(gpt-|chatgpt|o1\b|o1-|o3\b|o3-|o4\b|o4-)/.test(raw)) return 'openai';
+  if (/^(gemini|gemma)/.test(raw)) return 'google';
+  if (/^claude/.test(raw)) return 'anthropic';
+  if (/^deepseek/.test(raw)) return 'deepseek';
+  if (/^grok/.test(raw)) return 'xai';
+  if (/^(qwen|qwq)/.test(raw)) return 'qwen';
+
+  const apiProvider = detectApiProvider(baseUrl);
+  if (apiProvider === 'google') return 'google';
+  if (apiProvider === 'openai') return 'openai';
+  return 'other';
+}
+
+export function getProviderDisplayName(rawId: string, fallbackBaseUrl?: string): string {
+  const clean = (rawId || '').trim();
+  if (clean.includes('/')) {
+    const prefix = clean.split('/')[0].toLowerCase();
+    if (PROVIDER_DISPLAY_NAMES[prefix]) return PROVIDER_DISPLAY_NAMES[prefix];
+    return prefix
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+  }
+  const detected = detectModelProvider(clean, fallbackBaseUrl);
+  if (detected === 'openai') return 'OpenAI';
+  if (detected === 'google') return 'Google';
+  if (detected === 'anthropic') return 'Anthropic';
+  if (detected === 'deepseek') return 'DeepSeek';
+  if (detected === 'xai') return 'xAI';
+  if (detected === 'qwen') return 'Qwen';
+  return 'Other';
+}
+
+export function matchDefaultModelId(rawId: string): string | null {
+  const trimmed = (rawId || '').trim().toLowerCase();
+  if (!trimmed) return null;
+
+  const slashIdx = trimmed.lastIndexOf('/');
+  let prefix = '';
+  let bare = trimmed;
+  if (slashIdx >= 0) {
+    prefix = trimmed.slice(0, slashIdx);
+    bare = trimmed.slice(slashIdx + 1);
+  }
+
+  let allowedProvider: ModelProviderId | null = null;
+  if (prefix) {
+    if (prefix === 'openai') {
+      allowedProvider = 'openai';
+    } else if (prefix === 'google' || prefix === 'models') {
+      allowedProvider = 'google';
+    } else {
+      return null;
+    }
+  }
+
+  const found = DIALOG_MODELS.find((m) => {
+    if (allowedProvider && m.provider !== allowedProvider) return false;
+    return m.id.toLowerCase() === bare;
+  });
+
+  return found ? found.id : null;
+}
+
+const TOKEN_FORMAT_MAP: Record<string, string> = {
+  gpt: 'GPT',
+  oss: 'OSS',
+  ai: 'AI',
+  it: 'IT',
+  vl: 'VL',
+  r1: 'R1',
+  v1: 'V1',
+  v2: 'V2',
+  v3: 'V3',
+  v4: 'V4',
+  v5: 'V5',
+  deepseek: 'DeepSeek',
+  qwen: 'Qwen',
+  qwq: 'QwQ',
+  chatgpt: 'ChatGPT',
+  glm: 'GLM',
+  kimi: 'Kimi',
+  yi: 'Yi',
+};
+
+function formatDynamicModelName(rawId: string): string {
+  const trimmed = (rawId || '').trim();
+  if (!trimmed) return '';
+  const bare = trimmed.includes('/') ? trimmed.slice(trimmed.lastIndexOf('/') + 1) : trimmed;
+
+  // Preserve hyphen in "gpt-6.1" -> "GPT-6.1"
+  const parts = bare.split(/[-_]+/).filter(Boolean);
+  const formatted: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    const lower = p.toLowerCase();
+    if (lower === 'gpt' && i + 1 < parts.length && /^\d/.test(parts[i + 1])) {
+      formatted.push(`GPT-${parts[i + 1]}`);
+      i++;
+      continue;
+    }
+    if (TOKEN_FORMAT_MAP[lower]) {
+      formatted.push(TOKEN_FORMAT_MAP[lower]);
+    } else if (/^\d/.test(p)) {
+      formatted.push(p);
+    } else {
+      formatted.push(p.charAt(0).toUpperCase() + p.slice(1));
+    }
+  }
+  return formatted.join(' ');
+}
+
+export function buildDialogModelMeta(
+  rawId: string,
+  baseUrl?: string,
+): DialogModelMeta {
+  const canonical = matchDefaultModelId(rawId);
+  if (canonical) {
+    const known = DIALOG_MODELS.find((m) => m.id === canonical);
+    if (known) {
+      return {
+        ...known,
+        id: rawId,
+      };
+    }
+  }
+  const provider = detectModelProvider(rawId, baseUrl);
+  const providerLabel = getProviderDisplayName(rawId, baseUrl);
+  const label = formatDynamicModelName(rawId);
+  const bare = rawId.includes('/') ? rawId.slice(rawId.lastIndexOf('/') + 1) : rawId;
+  return {
+    id: rawId,
+    provider,
+    providerLabel,
+    labelRu: label,
+    labelEn: label,
+    tierRu: bare,
+    tierEn: bare,
+  };
+}
+
+/**
+ * Returns ALL chat-capable dialog models for the active provider or gateway
+ * without restricting to a hardcoded whitelist.
+ */
+export function getAvailableDialogModels(
+  baseUrl?: string,
+  gatewayRawModels?: string[],
+): DialogModelMeta[] {
+  const apiProvider = detectApiProvider(baseUrl);
+  const cleanedRaw = Array.isArray(gatewayRawModels)
+    ? Array.from(new Set(gatewayRawModels.map((m) => m.trim()).filter(isChatCapableModelId)))
+    : [];
+
+  if (apiProvider === 'custom') {
+    if (cleanedRaw.length > 0) {
+      const list = cleanedRaw.map((id) => buildDialogModelMeta(id, baseUrl));
+      return sortDialogModels(filterFreshModels(list));
+    }
+    return sortDialogModels(filterFreshModels(DIALOG_MODELS));
+  }
+
+  if (apiProvider === 'google') {
+    const googleDefaults = DIALOG_MODELS.filter((m) => m.provider === 'google');
+    if (cleanedRaw.length > 0) {
+      const existing = new Map<string, DialogModelMeta>();
+      for (const id of cleanedRaw) {
+        if (detectModelProvider(id, baseUrl) === 'google') {
+          existing.set(id.toLowerCase(), buildDialogModelMeta(id, baseUrl));
+        }
+      }
+      if (existing.size > 0) {
+        return sortDialogModels(filterFreshModels(Array.from(existing.values())));
+      }
+    }
+    return sortDialogModels(filterFreshModels(googleDefaults));
+  }
+
+  // OpenAI direct: keep default OpenAI models + any additional discovered fresh chat models
+  const openaiDefaults = DIALOG_MODELS.filter((m) => m.provider === 'openai');
+  if (cleanedRaw.length > 0) {
+    const map = new Map<string, DialogModelMeta>();
+    for (const def of openaiDefaults) {
+      map.set(def.id.toLowerCase(), def);
+    }
+    for (const id of cleanedRaw) {
+      const canonical = matchDefaultModelId(id);
+      if (canonical && map.has(canonical.toLowerCase())) continue;
+      map.set(id.toLowerCase(), buildDialogModelMeta(id, baseUrl));
+    }
+    return sortDialogModels(filterFreshModels(Array.from(map.values())));
+  }
+  return sortDialogModels(filterFreshModels(openaiDefaults));
+}
+
+interface ModelRecencyKey {
+  version: number;
+  fullDate: number;
+  shortDate: number;
+  familyRank: number;
+  tierRank: number;
+  paramSize: number;
+}
+
+function extractModelRecencyKey(meta: DialogModelMeta): ModelRecencyKey {
+  const raw = (meta.id || '').trim().toLowerCase();
+  const bare = raw.includes('/') ? raw.slice(raw.lastIndexOf('/') + 1) : raw;
+  const withoutTag = bare.split(':')[0];
+
+  // 1. Extract explicit release dates
+  let fullDate = 0;
+  let shortDate = 0;
+  let cleaned = withoutTag;
+
+  // YYYY-MM-DD (e.g. 2024-11-20)
+  const isoDateMatch = cleaned.match(/(?:^|[-_])(20[2-3]\d)-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?:$|[-_])/);
+  if (isoDateMatch) {
+    fullDate =
+      Number(isoDateMatch[1]) * 10000 +
+      Number(isoDateMatch[2]) * 100 +
+      Number(isoDateMatch[3]);
+    cleaned = cleaned.replace(isoDateMatch[0], '-');
+  }
+
+  // YYYYMMDD (e.g. 20260420)
+  if (!fullDate) {
+    const compactFullMatch = cleaned.match(/(?:^|[-_])(20[2-3]\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:$|[-_])/);
+    if (compactFullMatch) {
+      fullDate =
+        Number(compactFullMatch[1]) * 10000 +
+        Number(compactFullMatch[2]) * 100 +
+        Number(compactFullMatch[3]);
+      cleaned = cleaned.replace(compactFullMatch[0], '-');
+    }
+  }
+
+  // YYMM (e.g. 2603, 2512, 2507)
+  if (!fullDate) {
+    const yymmMatch = cleaned.match(/(?:^|[-_])(2[3-9])(0[1-9]|1[0-2])(?:$|[-_])/);
+    if (yymmMatch) {
+      fullDate = (2000 + Number(yymmMatch[1])) * 10000 + Number(yymmMatch[2]) * 100;
+      cleaned = cleaned.replace(yymmMatch[0], '-');
+    }
+  }
+
+  // MM-DD (e.g. 02-23)
+  const mmDashDdMatch = cleaned.match(/(?:^|[-_])(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?:$|[-_])/);
+  if (mmDashDdMatch) {
+    shortDate = Number(mmDashDdMatch[1]) * 100 + Number(mmDashDdMatch[2]);
+    cleaned = cleaned.replace(mmDashDdMatch[0], '-');
+  }
+
+  // MMDD (e.g. 1017, 0813, 0528, 0902)
+  if (!shortDate) {
+    const mmddMatch = cleaned.match(/(?:^|[-_])(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:$|[-_])/);
+    if (mmddMatch) {
+      shortDate = Number(mmddMatch[1]) * 100 + Number(mmddMatch[2]);
+      cleaned = cleaned.replace(mmddMatch[0], '-');
+    }
+  }
+
+  // 2. Extract parameter size (e.g. 2.4t, 397b, 120b, 27b) and strip sizes/context from version parsing
+  let paramSize = 0;
+  const sizeMatches = Array.from(cleaned.matchAll(/(?:^|[-_])(\d+(?:\.\d+)?)([bt])(?:$|[-_])/g));
+  for (const m of sizeMatches) {
+    const val = parseFloat(m[1]);
+    const mult = m[2] === 't' ? 1000 : 1;
+    if (val * mult > paramSize) paramSize = val * mult;
+  }
+  const forVersion = cleaned
+    .replace(/(?:^|[-_])a?\d+(?:\.\d+)?[btk](?=$|[-_])/g, '-')
+    .replace(/[-_]+/g, '-')
+    .replace(/^-|-$/g, '');
+
+  // 3. Extract primary generation / version number (float so 4.7 > 4.20, 6.2 > 6.1 > 6.0)
+  let version = 0;
+  const decimalMatch = forVersion.match(/(?:^|[-_a-z])(\d{1,2}\.\d{1,2})(?=$|[-_a-z])/);
+  if (decimalMatch) {
+    version = parseFloat(decimalMatch[1]);
+  } else {
+    // Dashed major-minor (e.g. mistral-large-4-0, mistral-medium-3-5, solar-mini-4-5)
+    const dashedMatch = forVersion.match(/(?:^|[-_])(\d{1,2})-(\d)(?=$|[-_])/);
+    if (dashedMatch) {
+      version = parseFloat(`${dashedMatch[1]}.${dashedMatch[2]}`);
+    } else if (/(?:^|[-_])4o(?=$|[-_])/.test(forVersion)) {
+      version = 4.0;
+    } else {
+      const intMatch = forVersion.match(/(?:^|[-_a-z])(\d{1,2})(?=$|[-_a-z])/);
+      if (intMatch) {
+        const parsed = parseInt(intMatch[1], 10);
+        if (parsed > 0 && parsed <= 30) {
+          version = parsed;
+        }
+      }
+    }
+  }
+
+  // 4. Family preference tiebreaker within the same version (e.g. Gemini > Gemma)
+  let familyRank = 0;
+  if (meta.provider === 'google') {
+    if (bare.startsWith('gemini-') && !bare.includes('decision') && !bare.includes('omni')) {
+      familyRank = 3;
+    } else if (bare.startsWith('gemini-')) {
+      familyRank = 2;
+    } else if (bare.startsWith('gemma-')) {
+      familyRank = 1;
+    }
+  } else if (meta.provider === 'openai') {
+    if (/^gpt-\d/.test(bare)) familyRank = 3;
+    else if (bare.includes('latest')) familyRank = 2;
+    else familyRank = 1;
+  }
+
+  // 5. Tier tiebreaker within the exact same version (lightweight -> heavyweight ascending)
+  let tierRank = 50;
+  if (/(?:^|[-_])(nano|micro|mini|lite|small|edge)(?:$|[-_])/.test(withoutTag)) tierRank = 20;
+  else if (/(?:^|[-_])(flash|luna|argon|haiku|turbo|fast|air)(?:$|[-_])/.test(withoutTag)) tierRank = 35;
+  else if (/(?:^|[-_])(fable|medium|scout|coder)(?:$|[-_])/.test(withoutTag)) tierRank = 55;
+  else if (/(?:^|[-_])(terra|hydrogen|plus|codex|reasoning|deep-research)(?:$|[-_])/.test(withoutTag)) tierRank = 65;
+  else if (/(?:^|[-_])(neon|sonnet|large|super|maverick)(?:$|[-_])/.test(withoutTag)) tierRank = 75;
+  else if (/(?:^|[-_])(sol)(?:$|[-_])/.test(withoutTag)) tierRank = 85;
+  else if (/(?:^|[-_])(ultra|max|carbon|opus|prime)(?:$|[-_])/.test(withoutTag)) tierRank = 90;
+  else if (/(?:^|[-_])pro(?:$|[-_])/.test(withoutTag)) tierRank = 70;
+
+  // Place "-pro" variants right after their non-pro sibling (e.g. gpt-6.2-sol -> gpt-6.2-sol-pro)
+  if (/(?:^|[-_])pro(?:$|[-_])/.test(withoutTag)) {
+    tierRank += 4;
+  }
+  // Place preview/exp/exacto/extended/multi-agent variants right after the stable sibling of the same tier
+  if (/(?:^|[-_:])(preview|exp|experimental|exacto|extended|customtools|multi-agent)(?:$|[-_:])/.test(bare)) {
+    tierRank += 2;
+  }
+
+  return {
+    version,
+    fullDate,
+    shortDate,
+    familyRank,
+    tierRank,
+    paramSize,
+  };
+}
+
+/**
+ * Keeps only relatively fresh models per provider group:
+ * - Drops explicitly old dated releases (prior to Q4 2025)
+ * - Within each provider, keeps the newest generation window (within 0.5 version of the provider's latest)
+ * - Keeps fresh date-only releases (>= Dec 2025) alongside versioned releases
+ */
+function filterFreshModels(models: DialogModelMeta[]): DialogModelMeta[] {
+  if (models.length === 0) return [];
+  const keys = new Map<string, ModelRecencyKey>();
+  const maxVersionByProvider = new Map<string, number>();
+
+  for (const m of models) {
+    const key = extractModelRecencyKey(m);
+    keys.set(m.id, key);
+    const prev = maxVersionByProvider.get(m.providerLabel) ?? 0;
+    if (key.version > prev) {
+      maxVersionByProvider.set(m.providerLabel, key.version);
+    }
+  }
+
+  const FRESH_DATE_FLOOR = 20251000;
+  const FRESH_DATE_ONLY_FLOOR = 20251200;
+  const VERSION_WINDOW = 0.55;
+
+  const grouped = new Map<string, DialogModelMeta[]>();
+  for (const m of models) {
+    const arr = grouped.get(m.providerLabel);
+    if (arr) arr.push(m);
+    else grouped.set(m.providerLabel, [m]);
+  }
+
+  const result: DialogModelMeta[] = [];
+  for (const [providerLabel, group] of grouped.entries()) {
+    const maxVer = maxVersionByProvider.get(providerLabel) ?? 0;
+    const kept = group.filter((m) => {
+      const k = keys.get(m.id)!;
+      if (k.fullDate > 0 && k.fullDate < FRESH_DATE_FLOOR) {
+        return false;
+      }
+      if (maxVer >= 2) {
+        if (k.version > 0) {
+          return maxVer - k.version <= VERSION_WINDOW;
+        }
+        return k.fullDate >= FRESH_DATE_ONLY_FLOOR;
+      }
+      if (maxVer > 0) {
+        if (k.version > 0) {
+          return maxVer - k.version <= VERSION_WINDOW;
+        }
+        return k.fullDate >= FRESH_DATE_ONLY_FLOOR;
+      }
+      return true;
+    });
+
+    if (kept.length > 0) {
+      result.push(...kept);
+    } else if (group.length > 0) {
+      // Fallback: if all models in a small provider had old dates, keep the single newest one
+      const newest = sortDialogModels(group)[0];
+      if (newest) result.push(newest);
+    }
+  }
+
+  return result;
+}
+
+function sortDialogModels(models: DialogModelMeta[]): DialogModelMeta[] {
+  const keys = new Map<string, ModelRecencyKey>();
+  for (const m of models) {
+    keys.set(m.id, extractModelRecencyKey(m));
+  }
+  return [...models].sort((a, b) => {
+    const pa = PROVIDER_SORT_PRIORITY[a.providerLabel] ?? 50;
+    const pb = PROVIDER_SORT_PRIORITY[b.providerLabel] ?? 50;
+    if (pa !== pb) return pa - pb;
+    if (a.providerLabel !== b.providerLabel) {
+      return a.providerLabel.localeCompare(b.providerLabel);
+    }
+
+    const ka = keys.get(a.id)!;
+    const kb = keys.get(b.id)!;
+
+    // 1. Primary version descending (newest generation on top)
+    if (ka.version !== kb.version) return kb.version - ka.version;
+
+    // 2. For date-only models (no version number), newest date comes first
+    if (ka.version === 0 && ka.fullDate !== kb.fullDate) {
+      return kb.fullDate - ka.fullDate;
+    }
+
+    // 3. Family preference (e.g. Gemini 4 above Gemma 4)
+    if (ka.familyRank !== kb.familyRank) return kb.familyRank - ka.familyRank;
+
+    // 4. Secondary sort: capability/power ascending (lightweight -> heavyweight)
+    if (ka.tierRank !== kb.tierRank) return ka.tierRank - kb.tierRank;
+
+    // 5. Parameter size ascending within same tier (smaller -> larger)
+    if (ka.paramSize !== kb.paramSize) {
+      if (ka.paramSize === 0) return -1;
+      if (kb.paramSize === 0) return 1;
+      return ka.paramSize - kb.paramSize;
+    }
+
+    // 6. Newer snapshot date first when version, tier, and size are equal
+    if (ka.fullDate !== kb.fullDate) return kb.fullDate - ka.fullDate;
+    if (ka.shortDate !== kb.shortDate) return kb.shortDate - ka.shortDate;
+
+    return a.labelEn.localeCompare(b.labelEn);
+  });
+}
+
+/**
+ * Returns the lightest / fastest fresh models suggested for token echo verification
+ * in Settings (while backend verification remains unrestricted for any model ID).
+ */
+export function getEchoCheckModels(
+  baseUrl?: string,
+  availableModelIds?: string[],
+): DialogModelMeta[] {
+  const apiProvider = detectApiProvider(baseUrl);
+  const cleanedRaw = Array.isArray(availableModelIds)
+    ? Array.from(new Set(availableModelIds.map((m) => m.trim()).filter(isChatCapableModelId)))
+    : [];
+  const freshRawMetas = filterFreshModels(
+    cleanedRaw.map((id) => buildDialogModelMeta(id, baseUrl)),
+  );
+
+  if (apiProvider === 'openai') {
+    const defaults = DIALOG_MODELS.filter(
+      (m) => m.id === 'gpt-6.2-luna' || m.id === 'gpt-6-luna',
+    );
+    const extraLight = freshRawMetas
+      .filter(
+        (m) =>
+          m.provider === 'openai' &&
+          LIGHTWEIGHT_MODEL_PATTERN.test(m.id) &&
+          !EXCLUDE_ECHO_PATTERN.test(m.id) &&
+          !defaults.some((d) => d.id === (matchDefaultModelId(m.id) || m.id)),
+      )
+      .slice(0, 4);
+    return sortDialogModels([...defaults, ...extraLight]);
+  }
+
+  if (apiProvider === 'google') {
+    const defaults = DIALOG_MODELS.filter(
+      (m) => m.id === 'gemini-4-argon' || m.id === 'gemini-3.5-flash',
+    );
+    const extraLight = freshRawMetas
+      .filter(
+        (m) =>
+          m.provider === 'google' &&
+          LIGHTWEIGHT_MODEL_PATTERN.test(m.id) &&
+          !EXCLUDE_ECHO_PATTERN.test(m.id) &&
+          !defaults.some((d) => d.id === (matchDefaultModelId(m.id) || m.id)),
+      )
+      .slice(0, 4);
+    return sortDialogModels([...defaults, ...extraLight]);
+  }
+
+  // Custom gateway: suggest only fresh, lightest / fastest models available in the gateway
+  if (freshRawMetas.length > 0) {
+    const lightweight = freshRawMetas.filter(
+      (m) => LIGHTWEIGHT_MODEL_PATTERN.test(m.id) && !EXCLUDE_ECHO_PATTERN.test(m.id),
+    );
+    if (lightweight.length > 0) {
+      const metas = sortDialogModels(lightweight);
+      const perProviderCount = new Map<string, number>();
+      const picked: DialogModelMeta[] = [];
+      for (const m of metas) {
+        const cap =
+          m.providerLabel === 'OpenAI' || m.providerLabel === 'Google' ? 5 : 2;
+        const cur = perProviderCount.get(m.providerLabel) || 0;
+        if (cur >= cap) continue;
+        perProviderCount.set(m.providerLabel, cur + 1);
+        picked.push(m);
+        if (picked.length >= 18) break;
+      }
+      if (picked.length > 0) return picked;
+    }
+    return sortDialogModels(freshRawMetas).slice(0, 12);
+  }
+
+  return sortDialogModels(
+    DIALOG_MODELS.filter(
+      (m) =>
+        m.id === 'gpt-6.2-luna' ||
+        m.id === 'gpt-6-luna' ||
+        m.id === 'gemini-4-argon' ||
+        m.id === 'gemini-3.5-flash',
+    ),
+  );
+}
+
+/**
+ * Returns the default model for token echo check — prefers OpenAI Luna whenever available.
+ */
+export function getDefaultEchoCheckModelId(
+  baseUrl?: string,
+  availableModelIds?: string[],
+): EchoCheckModelId {
+  const options = getEchoCheckModels(baseUrl, availableModelIds);
+  const exactOpenAiLuna = options.find(
+    (m) =>
+      m.provider === 'openai' &&
+      /(?:^|\/)gpt-6(?:\.\d+)?-luna$/i.test(m.id),
+  );
+  if (exactOpenAiLuna) return exactOpenAiLuna.id;
+  const anyOpenAiLuna = options.find(
+    (m) =>
+      m.provider === 'openai' &&
+      /(?:^|[-_/.])luna(?:$|[-_/.])/i.test(m.id),
+  );
+  if (anyOpenAiLuna) return anyOpenAiLuna.id;
+  return options[0]?.id || 'gpt-6-luna';
+}
+
+/**
+ * Returns provider-native reasoning/thinking controls for the selected chat model.
+ * OpenAI keeps the exact existing Codex slider style; Google, Anthropic, DeepSeek,
+ * xAI, and Qwen each expose their native reasoning controls; non-reasoning models hide it.
+ */
+export function getModelReasoningSpec(
+  modelId: string,
+  baseUrl?: string,
+): ProviderReasoningSpec {
+  const raw = (modelId || '').trim().toLowerCase();
+  const bare = raw.includes('/') ? raw.slice(raw.lastIndexOf('/') + 1) : raw;
+  const provider = detectModelProvider(modelId, baseUrl);
+
+  if (provider === 'openai') {
+    const isLegacyNonReasoning =
+      /^(gpt-3\.5|gpt-4o|gpt-4\.1|gpt-chat-latest)/.test(bare);
+    if (isLegacyNonReasoning) {
+      return {
+        provider: 'openai',
+        supported: false,
+        uiStyle: 'openai_codex',
+        titleRu: 'Глубина рассуждений',
+        titleEn: 'Reasoning depth',
+        defaultEffort: 'off',
+        options: [],
+      };
+    }
+    return {
+      provider: 'openai',
+      supported: true,
+      uiStyle: 'openai_codex',
+      titleRu: 'Глубина рассуждений',
+      titleEn: 'Reasoning depth',
+      defaultEffort: 'medium',
+      options: REASONING_LEVELS,
+    };
+  }
+
+  if (provider === 'google') {
+    const nonThinking = /^(gemma|gemini-decision)/.test(bare);
+    if (nonThinking) {
+      return {
+        provider: 'google',
+        supported: false,
+        uiStyle: 'google_thinking',
+        titleRu: 'Мышление Gemini',
+        titleEn: 'Gemini Thinking',
+        defaultEffort: 'off',
+        options: [],
+      };
+    }
+    return {
+      provider: 'google',
+      supported: true,
+      uiStyle: 'google_thinking',
+      titleRu: 'Мышление Gemini',
+      titleEn: 'Gemini Thinking',
+      defaultEffort: 'medium',
+      options: [
+        {
+          id: 'off',
+          labelRu: 'Выкл.',
+          shortRu: 'Выкл.',
+          labelEn: 'Off',
+          shortEn: 'Off',
+          hintRu: '0 ток.',
+          hintEn: '0 tok',
+          descRu: 'Прямой ответ без внутреннего мышления',
+          descEn: 'Direct answer with thinking disabled',
+        },
+        {
+          id: 'low',
+          labelRu: 'Минимальный',
+          shortRu: 'Мин.',
+          labelEn: 'Minimal',
+          shortEn: 'Min',
+          hintRu: '~1K ток.',
+          hintEn: '~1K tok',
+          descRu: 'Лёгкое мышление для простых задач',
+          descEn: 'Light thinking budget for quick tasks',
+        },
+        {
+          id: 'medium',
+          labelRu: 'Динамический',
+          shortRu: 'Динам.',
+          labelEn: 'Dynamic',
+          shortEn: 'Auto',
+          hintRu: 'Авто',
+          hintEn: 'Auto',
+          descRu: 'Модель сама подбирает глубину мышления',
+          descEn: 'Gemini dynamically scales thinking depth',
+        },
+        {
+          id: 'high',
+          labelRu: 'Глубокий',
+          shortRu: 'Глуб.',
+          labelEn: 'Deep',
+          shortEn: 'Deep',
+          hintRu: '~8K+ ток.',
+          hintEn: '~8K+ tok',
+          descRu: 'Максимальный бюджет мышления для сложного анализа',
+          descEn: 'Deep thinking budget for complex reasoning',
+        },
+      ],
+    };
+  }
+
+  if (provider === 'anthropic') {
+    return {
+      provider: 'anthropic',
+      supported: true,
+      uiStyle: 'anthropic_thinking',
+      titleRu: 'Extended Thinking',
+      titleEn: 'Extended Thinking',
+      defaultEffort: 'medium',
+      options: [
+        {
+          id: 'off',
+          labelRu: 'Выкл.',
+          shortRu: 'Выкл.',
+          labelEn: 'Off',
+          shortEn: 'Off',
+          descRu: 'Стандартный режим Claude без расширенного мышления',
+          descEn: 'Standard Claude response without extended thinking',
+        },
+        {
+          id: 'low',
+          labelRu: '2K ток.',
+          shortRu: '2K',
+          labelEn: '2K tok',
+          shortEn: '2K',
+          hintRu: 'Быстро',
+          hintEn: 'Fast',
+          descRu: 'Короткий бюджет Extended Thinking (~2 000 токенов)',
+          descEn: 'Compact Extended Thinking budget (~2,000 tokens)',
+        },
+        {
+          id: 'medium',
+          labelRu: '8K ток.',
+          shortRu: '8K',
+          labelEn: '8K tok',
+          shortEn: '8K',
+          hintRu: 'Баланс',
+          hintEn: 'Balanced',
+          descRu: 'Сбалансированный бюджет Extended Thinking (~8 000 токенов)',
+          descEn: 'Balanced Extended Thinking budget (~8,000 tokens)',
+        },
+        {
+          id: 'high',
+          labelRu: '16K ток.',
+          shortRu: '16K',
+          labelEn: '16K tok',
+          shortEn: '16K',
+          hintRu: 'Глубоко',
+          hintEn: 'Deep',
+          descRu: 'Расширенный анализ для сложных задач (~16 000 токенов)',
+          descEn: 'Extended analysis for complex problems (~16,000 tokens)',
+        },
+        {
+          id: 'xhigh',
+          labelRu: '32K ток.',
+          shortRu: '32K',
+          labelEn: '32K tok',
+          shortEn: '32K',
+          hintRu: 'Макс.',
+          hintEn: 'Max',
+          descRu: 'Максимальный бюджет Extended Thinking (~32 000 токенов)',
+          descEn: 'Maximum Extended Thinking budget (~32,000 tokens)',
+        },
+      ],
+    };
+  }
+
+  if (provider === 'deepseek') {
+    const isAlwaysR1 = /(^|-)r1($|-)/.test(bare);
+    return {
+      provider: 'deepseek',
+      supported: true,
+      uiStyle: 'deepseek_toggle',
+      titleRu: 'DeepThink (DeepSeek)',
+      titleEn: 'DeepThink (DeepSeek)',
+      defaultEffort: 'high',
+      options: isAlwaysR1
+        ? [
+            {
+              id: 'high',
+              labelRu: 'DeepThink Вкл.',
+              shortRu: 'Вкл.',
+              labelEn: 'DeepThink On',
+              shortEn: 'On',
+              descRu: 'Модель DeepSeek R1 всегда использует пошаговое рассуждение',
+              descEn: 'DeepSeek R1 always runs step-by-step reasoning',
+            },
+          ]
+        : [
+            {
+              id: 'off',
+              labelRu: 'DeepThink Выкл.',
+              shortRu: 'Выкл.',
+              labelEn: 'DeepThink Off',
+              shortEn: 'Off',
+              descRu: 'Быстрый ответ без цепочки рассуждений',
+              descEn: 'Direct response without reasoning trace',
+            },
+            {
+              id: 'high',
+              labelRu: 'DeepThink Вкл.',
+              shortRu: 'Вкл.',
+              labelEn: 'DeepThink On',
+              shortEn: 'On',
+              descRu: 'Включить режим пошаговых рассуждений DeepThink',
+              descEn: 'Enable step-by-step DeepThink reasoning mode',
+            },
+          ],
+    };
+  }
+
+  if (provider === 'xai') {
+    return {
+      provider: 'xai',
+      supported: true,
+      uiStyle: 'xai_levels',
+      titleRu: 'Grok Think',
+      titleEn: 'Grok Think',
+      defaultEffort: 'low',
+      options: [
+        {
+          id: 'off',
+          labelRu: 'Выкл.',
+          shortRu: 'Выкл.',
+          labelEn: 'Off',
+          shortEn: 'Off',
+          descRu: 'Мгновенный ответ без режима Think',
+          descEn: 'Instant answer without Think mode',
+        },
+        {
+          id: 'low',
+          labelRu: 'Низкий',
+          shortRu: 'Низк.',
+          labelEn: 'Low',
+          shortEn: 'Low',
+          descRu: 'Краткое размышление перед ответом',
+          descEn: 'Brief reasoning before answering',
+        },
+        {
+          id: 'high',
+          labelRu: 'Высокий',
+          shortRu: 'Выс.',
+          labelEn: 'High',
+          shortEn: 'High',
+          descRu: 'Глубокий многошаговый анализ Grok Think',
+          descEn: 'Deep multi-step Grok Think analysis',
+        },
+      ],
+    };
+  }
+
+  if (provider === 'qwen') {
+    const supportsThinking = /(qwen3|qwq|thinking|qwen-3|qwen3\.)/.test(bare);
+    if (!supportsThinking) {
+      return {
+        provider: 'qwen',
+        supported: false,
+        uiStyle: 'qwen_toggle',
+        titleRu: 'Qwen Thinking',
+        titleEn: 'Qwen Thinking',
+        defaultEffort: 'off',
+        options: [],
+      };
+    }
+    return {
+      provider: 'qwen',
+      supported: true,
+      uiStyle: 'qwen_toggle',
+      titleRu: 'Qwen Thinking',
+      titleEn: 'Qwen Thinking',
+      defaultEffort: 'high',
+      options: [
+        {
+          id: 'off',
+          labelRu: 'Thinking Выкл.',
+          shortRu: 'Выкл.',
+          labelEn: 'Thinking Off',
+          shortEn: 'Off',
+          descRu: 'Обычный быстрый ответ без скрытых рассуждений',
+          descEn: 'Fast response without thinking tokens',
+        },
+        {
+          id: 'high',
+          labelRu: 'Thinking Вкл.',
+          shortRu: 'Вкл.',
+          labelEn: 'Thinking On',
+          shortEn: 'On',
+          descRu: 'Включить режим рассуждений Qwen Thinking',
+          descEn: 'Enable Qwen Thinking mode',
+        },
+      ],
+    };
+  }
+
+  if (/(reason|think|magistral|\br1\b)/.test(bare)) {
+    return {
+      provider: 'other',
+      supported: true,
+      uiStyle: 'generic_toggle',
+      titleRu: 'Режим рассуждений',
+      titleEn: 'Reasoning Mode',
+      defaultEffort: 'high',
+      options: [
+        {
+          id: 'off',
+          labelRu: 'Выкл.',
+          shortRu: 'Выкл.',
+          labelEn: 'Off',
+          shortEn: 'Off',
+          descRu: 'Стандартный ответ без рассуждений',
+          descEn: 'Standard answer without reasoning',
+        },
+        {
+          id: 'high',
+          labelRu: 'Вкл.',
+          shortRu: 'Вкл.',
+          labelEn: 'On',
+          shortEn: 'On',
+          descRu: 'Включить режим рассуждений модели',
+          descEn: 'Enable model reasoning mode',
+        },
+      ],
+    };
+  }
+
+  return {
+    provider: 'other',
+    supported: false,
+    uiStyle: 'generic_toggle',
+    titleRu: 'Рассуждения',
+    titleEn: 'Reasoning',
+    defaultEffort: 'off',
+    options: [],
+  };
+}
+
+export function normalizeReasoningForModel(
+  effort: ReasoningEffort,
+  modelId: string,
+  baseUrl?: string,
+): ReasoningEffort {
+  const spec = getModelReasoningSpec(modelId, baseUrl);
+  if (!spec.supported || spec.options.length === 0) return 'off';
+  if (spec.options.some((o) => o.id === effort)) return effort;
+  // Map closest level if switching providers
+  if (effort === 'xhigh' && spec.options.some((o) => o.id === 'high')) return 'high';
+  if (effort === 'medium' && spec.options.some((o) => o.id === 'high')) return 'high';
+  return spec.defaultEffort;
+}
+
+/**
+ * Maps a requested model ID (canonical or wire ID) to the exact wire ID
+ * expected by the active gateway.
+ */
+export function resolveGatewayModelId(
+  requested: string,
+  gatewayRawModels?: string[],
+): string {
+  const clean = requested.trim();
+  if (!gatewayRawModels || gatewayRawModels.length === 0) return clean;
+  if (gatewayRawModels.includes(clean)) return clean;
+
+  const exactCanonical = matchDefaultModelId(clean);
+  if (exactCanonical) {
+    const matchedWire = gatewayRawModels.find(
+      (raw) => matchDefaultModelId(raw) === exactCanonical,
+    );
+    if (matchedWire) return matchedWire;
+  }
+
+  const lower = clean.toLowerCase();
+  const suffixMatch = gatewayRawModels.find((m) =>
+    m.toLowerCase().endsWith(`/${lower}`),
+  );
+  if (suffixMatch) return suffixMatch;
+
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const target = norm(clean);
+  const normMatch = gatewayRawModels.find((m) => norm(m) === target);
+  return normMatch || clean;
 }
 
 export function getDialogModelLabel(id: string, language: Language = 'ru'): string {
-  const found = DIALOG_MODELS.find((m) => m.id === id);
-  if (!found) return id;
-  return language === 'en' ? found.labelEn : found.labelRu;
+  const canonical = matchDefaultModelId(id);
+  if (canonical) {
+    const found = DIALOG_MODELS.find((m) => m.id === canonical);
+    if (found) return language === 'en' ? found.labelEn : found.labelRu;
+  }
+  return formatDynamicModelName(id) || id;
 }
 
-export function getReasoningLabel(id: ReasoningEffort, language: Language = 'ru'): string {
+export function getReasoningLabel(
+  id: ReasoningEffort,
+  language: Language = 'ru',
+  modelId?: string,
+  baseUrl?: string,
+): string {
+  if (modelId) {
+    const spec = getModelReasoningSpec(modelId, baseUrl);
+    if (spec.supported) {
+      const opt = spec.options.find((o) => o.id === id);
+      if (opt) {
+        return language === 'en' ? opt.labelEn : opt.labelRu;
+      }
+    }
+  }
+  if (id === 'off') return language === 'en' ? 'Off' : 'Выкл.';
   const found = REASONING_LEVELS.find((r) => r.id === id);
   if (!found) return id;
   return language === 'en' ? found.labelEn : found.labelRu;

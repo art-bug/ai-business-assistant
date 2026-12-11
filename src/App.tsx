@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminLogsView } from './components/AdminLogsView';
 import { CenterChatPane } from './components/CenterChatPane';
 import { HeaderBar } from './components/HeaderBar';
@@ -12,7 +12,15 @@ import { MeetingsWorkspace } from './components/workspaces/MeetingsWorkspace';
 import { TasksWorkspace } from './components/workspaces/TasksWorkspace';
 import { TelegramWorkspace } from './components/workspaces/TelegramWorkspace';
 import { I18N } from './i18n';
-import { isDialogModelId, isReasoningEffort } from './models';
+import {
+  DIALOG_MODELS,
+  getAvailableDialogModels,
+  getModelReasoningSpec,
+  isDialogModelId,
+  isReasoningEffort,
+  matchDefaultModelId,
+  normalizeReasoningForModel,
+} from './models';
 import type {
   ActiveViewMode,
   ChatMessage,
@@ -24,6 +32,7 @@ import type {
   LeftTab,
   MeetingItem,
   ReasoningEffort,
+  ReasoningStep,
   SettingsStatus,
   SuggestedTask,
   ThemeMode,
@@ -39,6 +48,57 @@ interface BootstrapResponse {
   meetings: MeetingItem[];
   logs: DecisionCostLogEntry[];
   ragChunkCount: number;
+}
+
+const REASONING_BY_MODEL_STORAGE_KEY = 'focusdesk_reasoning_by_model_v2';
+
+function loadLocalReasoningByModel(): Record<string, ReasoningEffort> {
+  try {
+    window.localStorage.removeItem('focusdesk_reasoning_by_model_v1');
+    const raw = window.localStorage.getItem(REASONING_BY_MODEL_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const clean: Record<string, ReasoningEffort> = {};
+    for (const [k, v] of Object.entries(parsed || {})) {
+      if (isDialogModelId(k) && isReasoningEffort(v)) {
+        clean[k.trim()] = v;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalReasoningByModel(map: Record<string, ReasoningEffort>): void {
+  try {
+    window.localStorage.setItem(REASONING_BY_MODEL_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function resolveReasoningForModel(
+  modelId: string,
+  map: Record<string, ReasoningEffort>,
+  baseUrl?: string,
+): ReasoningEffort {
+  const direct = map[modelId];
+  if (isReasoningEffort(direct)) {
+    return normalizeReasoningForModel(direct, modelId, baseUrl);
+  }
+  const canonical = matchDefaultModelId(modelId);
+  if (canonical) {
+    if (isReasoningEffort(map[canonical])) {
+      return normalizeReasoningForModel(map[canonical], modelId, baseUrl);
+    }
+    for (const [k, v] of Object.entries(map)) {
+      if (matchDefaultModelId(k) === canonical && isReasoningEffort(v)) {
+        return normalizeReasoningForModel(v, modelId, baseUrl);
+      }
+    }
+  }
+  return getModelReasoningSpec(modelId, baseUrl).defaultEffort;
 }
 
 export default function App() {
@@ -66,14 +126,63 @@ export default function App() {
   const [logs, setLogs] = useState<DecisionCostLogEntry[]>([]);
   const [ragChunkCount, setRagChunkCount] = useState(0);
   const [sending, setSending] = useState(false);
+  const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null);
+  const [streamStatusText, setStreamStatusText] = useState<string>('');
   const [workspaceRefreshSignal, setWorkspaceRefreshSignal] = useState(0);
   const [draftsByChatId, setDraftsByChatId] = useState<Record<string, string>>({});
   const [selectedModel, setSelectedModel] = useState<DialogModelId>('gpt-6-luna');
-  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('medium');
+  const [reasoningByModel, setReasoningByModel] = useState<Record<string, ReasoningEffort>>(() =>
+    loadLocalReasoningByModel(),
+  );
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(() =>
+    resolveReasoningForModel('gpt-6-luna', loadLocalReasoningByModel()),
+  );
   const [selectedTelegramChatId, setSelectedTelegramChatId] = useState<number | undefined>(
     undefined,
   );
   const modelPrefsTouchedRef = useRef(false);
+  const reasoningByModelRef = useRef(reasoningByModel);
+  useEffect(() => {
+    reasoningByModelRef.current = reasoningByModel;
+  }, [reasoningByModel]);
+
+  const availableDialogModels = useMemo(() => {
+    if (!settings) {
+      return DIALOG_MODELS.filter((m) => m.provider === 'openai');
+    }
+    return getAvailableDialogModels(settings.openaiBaseUrl, settings.availableModels);
+  }, [settings]);
+
+  useEffect(() => {
+    if (availableDialogModels.length === 0) return;
+    if (availableDialogModels.some((m) => m.id === selectedModel)) return;
+    const canonical = matchDefaultModelId(selectedModel);
+    if (canonical) {
+      const matched = availableDialogModels.find(
+        (m) => matchDefaultModelId(m.id) === canonical,
+      );
+      if (matched) {
+        setSelectedModel(matched.id);
+        setReasoningEffort(
+          resolveReasoningForModel(
+            matched.id,
+            reasoningByModelRef.current,
+            settings?.openaiBaseUrl,
+          ),
+        );
+        return;
+      }
+    }
+    const fallbackId = availableDialogModels[0].id;
+    setSelectedModel(fallbackId);
+    setReasoningEffort(
+      resolveReasoningForModel(
+        fallbackId,
+        reasoningByModelRef.current,
+        settings?.openaiBaseUrl,
+      ),
+    );
+  }, [availableDialogModels, selectedModel, settings?.openaiBaseUrl]);
 
   // Sync Tailwind .dark class on <html>
   useEffect(() => {
@@ -90,13 +199,26 @@ export default function App() {
       const res = await fetch('/api/bootstrap');
       const data = (await res.json()) as BootstrapResponse;
       setSettings(data.settings);
+      const serverMap = data.settings.reasoningByModel || {};
+      const mergedMap: Record<string, ReasoningEffort> = {
+        ...serverMap,
+        ...reasoningByModelRef.current,
+      };
+      if (Object.keys(serverMap).length > 0) {
+        setReasoningByModel(mergedMap);
+        saveLocalReasoningByModel(mergedMap);
+      }
       if (!modelPrefsTouchedRef.current) {
-        if (isDialogModelId(data.settings.openaiModel)) {
-          setSelectedModel(data.settings.openaiModel);
-        }
-        if (isReasoningEffort(data.settings.reasoningEffort)) {
-          setReasoningEffort(data.settings.reasoningEffort);
-        }
+        const nextModel = isDialogModelId(data.settings.openaiModel)
+          ? data.settings.openaiModel
+          : selectedModel;
+        setSelectedModel(nextModel);
+        const restored = resolveReasoningForModel(
+          nextModel,
+          mergedMap,
+          data.settings.openaiBaseUrl,
+        );
+        setReasoningEffort(restored);
       }
       setChats(data.chats);
       setMessagesMap(data.messages);
@@ -283,73 +405,309 @@ export default function App() {
     });
   }, []);
 
+  const persistModelPreference = useCallback(
+    (model: DialogModelId, effort?: ReasoningEffort) => {
+      const payload: { model: DialogModelId; reasoningEffort?: ReasoningEffort } = { model };
+      if (effort) {
+        payload.reasoningEffort = effort;
+      }
+      void fetch('/api/settings/model-preferences', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch(() => {
+        // ignore transient network errors
+      });
+    },
+    [],
+  );
+
   const handleSelectModel = (model: DialogModelId) => {
     modelPrefsTouchedRef.current = true;
+    const restoredEffort = resolveReasoningForModel(
+      model,
+      reasoningByModelRef.current,
+      settings?.openaiBaseUrl,
+    );
     setSelectedModel(model);
+    setReasoningEffort(restoredEffort);
+    persistModelPreference(model);
   };
 
   const handleReasoningChange = (effort: ReasoningEffort) => {
     modelPrefsTouchedRef.current = true;
-    setReasoningEffort(effort);
+    const normalized = normalizeReasoningForModel(
+      effort,
+      selectedModel,
+      settings?.openaiBaseUrl,
+    );
+    setReasoningEffort(normalized);
+    setReasoningByModel((prev) => {
+      const next = { ...prev, [selectedModel]: normalized };
+      reasoningByModelRef.current = next;
+      saveLocalReasoningByModel(next);
+      return next;
+    });
+    persistModelPreference(selectedModel, normalized);
   };
 
   const handleSendMessage = async (text: string, targetChatId?: string) => {
     const resolvedChatId = targetChatId || activeChatId;
     if (!resolvedChatId) return;
-    const tempId = `temp-${Date.now()}`;
+    const tempUserId = `temp-user-${Date.now()}`;
+    const tempAssistantId = `temp-stream-${Date.now()}`;
     const optimisticMsg: ChatMessage = {
-      id: tempId,
+      id: tempUserId,
       chatId: resolvedChatId,
       role: 'user',
       content: text,
       createdAt: new Date().toISOString(),
     };
+    const optimisticAssistant: ChatMessage = {
+      id: tempAssistantId,
+      chatId: resolvedChatId,
+      role: 'assistant',
+      content: '',
+      createdAt: new Date().toISOString(),
+      reasoningSteps: [],
+    };
     setMessagesMap((prev) => ({
       ...prev,
-      [resolvedChatId]: [...(prev[resolvedChatId] || []), optimisticMsg],
+      [resolvedChatId]: [
+        ...(prev[resolvedChatId] || []),
+        optimisticMsg,
+        optimisticAssistant,
+      ],
     }));
     setSending(true);
+    setStreamingMessageId(tempAssistantId);
+    setStreamStatusText('');
+
+    const payloadBody = JSON.stringify({
+      text,
+      language,
+      model: selectedModel,
+      reasoningEffort,
+      ...(resolvedChatId === 'tool-telegram' && selectedTelegramChatId !== undefined
+        ? { selectedTelegramChatId }
+        : {}),
+    });
 
     try {
-      const res = await fetch(`/api/chats/${encodeURIComponent(resolvedChatId)}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text,
-          language,
-          model: selectedModel,
-          reasoningEffort,
-          ...(resolvedChatId === 'tool-telegram' && selectedTelegramChatId !== undefined
-            ? { selectedTelegramChatId }
-            : {}),
-        }),
-      });
-      const data = (await res.json()) as {
-        userMessage: ChatMessage;
-        assistantMessage: ChatMessage;
-        chat: ChatSession;
-        mutatedState?: boolean;
-      };
-      setMessagesMap((prev) => {
-        const current = (prev[resolvedChatId] || []).filter((m) => m.id !== tempId);
-        return {
+      const res = await fetch(
+        `/api/chats/${encodeURIComponent(resolvedChatId)}/messages/stream`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+          },
+          body: payloadBody,
+        },
+      );
+
+      if (!res.ok || !res.body) {
+        let errText =
+          language === 'ru'
+            ? 'Не удалось получить потоковый ответ от сервера'
+            : 'Failed to receive streaming response from server';
+        try {
+          const errJson = (await res.json()) as { error?: string };
+          if (errJson.error) errText = errJson.error;
+        } catch {
+          // ignore
+        }
+        setMessagesMap((prev) => ({
           ...prev,
-          [resolvedChatId]: [...current, data.userMessage, data.assistantMessage],
-        };
-      });
-      if (data.chat) {
-        setChats((prev) =>
-          prev.map((c) => (c.id === data.chat.id ? data.chat : c)),
-        );
+          [resolvedChatId]: (prev[resolvedChatId] || []).map((m) =>
+            m.id === tempAssistantId ? { ...m, content: errText } : m,
+          ),
+        }));
+        return;
       }
-      if (data.mutatedState) {
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let currentUserMsgId = tempUserId;
+      let currentAssistantId = tempAssistantId;
+      let finalMutatedState = false;
+      let gotTerminalEvent = false;
+
+      const handleSsePayload = (rawJson: string) => {
+        if (!rawJson.trim()) return;
+        let ev: {
+          type?: string;
+          userMessage?: ChatMessage;
+          assistantMessage?: ChatMessage;
+          chat?: ChatSession;
+          mutatedState?: boolean;
+          streamMessageId?: string;
+          delta?: string;
+          content?: string;
+          text?: string;
+          step?: ReasoningStep;
+        };
+        try {
+          ev = JSON.parse(rawJson);
+        } catch {
+          return;
+        }
+
+        if (ev.type === 'start' && ev.userMessage) {
+          const savedUser = ev.userMessage;
+          const nextStreamId = ev.streamMessageId || currentAssistantId;
+          const prevUserId = currentUserMsgId;
+          const prevAsstId = currentAssistantId;
+          currentUserMsgId = savedUser.id;
+          currentAssistantId = nextStreamId;
+          setStreamingMessageId(nextStreamId);
+          setMessagesMap((prev) => ({
+            ...prev,
+            [resolvedChatId]: (prev[resolvedChatId] || []).map((m) => {
+              if (m.id === prevUserId) return savedUser;
+              if (m.id === prevAsstId) return { ...m, id: nextStreamId };
+              return m;
+            }),
+          }));
+          return;
+        }
+
+        if (ev.type === 'status' && typeof ev.text === 'string') {
+          setStreamStatusText(ev.text);
+          return;
+        }
+
+        if (ev.type === 'step' && ev.step) {
+          const nextStep = ev.step;
+          setStreamStatusText('');
+          setMessagesMap((prev) => ({
+            ...prev,
+            [resolvedChatId]: (prev[resolvedChatId] || []).map((m) =>
+              m.id === currentAssistantId
+                ? {
+                    ...m,
+                    reasoningSteps: [...(m.reasoningSteps || []), nextStep],
+                  }
+                : m,
+            ),
+          }));
+          return;
+        }
+
+        if (ev.type === 'delta' && typeof ev.delta === 'string') {
+          const piece = ev.delta;
+          setStreamStatusText('');
+          setMessagesMap((prev) => ({
+            ...prev,
+            [resolvedChatId]: (prev[resolvedChatId] || []).map((m) =>
+              m.id === currentAssistantId
+                ? { ...m, content: `${m.content}${piece}` }
+                : m,
+            ),
+          }));
+          return;
+        }
+
+        if (ev.type === 'replace' && typeof ev.content === 'string') {
+          const nextContent = ev.content;
+          setMessagesMap((prev) => ({
+            ...prev,
+            [resolvedChatId]: (prev[resolvedChatId] || []).map((m) =>
+              m.id === currentAssistantId ? { ...m, content: nextContent } : m,
+            ),
+          }));
+          return;
+        }
+
+        if ((ev.type === 'done' || ev.type === 'error') && ev.assistantMessage) {
+          gotTerminalEvent = true;
+          finalMutatedState = Boolean(ev.mutatedState);
+          const finalUser = ev.userMessage;
+          const finalAssistant = ev.assistantMessage;
+          setMessagesMap((prev) => {
+            const list = prev[resolvedChatId] || [];
+            let replacedAssistant = false;
+            const nextList = list.map((m) => {
+              if (finalUser && (m.id === currentUserMsgId || m.id === tempUserId)) {
+                return finalUser;
+              }
+              if (m.id === currentAssistantId || m.id === tempAssistantId) {
+                replacedAssistant = true;
+                return finalAssistant;
+              }
+              return m;
+            });
+            if (!replacedAssistant) {
+              nextList.push(finalAssistant);
+            }
+            return { ...prev, [resolvedChatId]: nextList };
+          });
+          if (ev.chat) {
+            const updatedChat = ev.chat;
+            setChats((prev) =>
+              prev.map((c) => (c.id === updatedChat.id ? updatedChat : c)),
+            );
+          }
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const chunk of parts) {
+          const dataLines = chunk
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trimStart());
+          if (dataLines.length > 0) {
+            handleSsePayload(dataLines.join('\n'));
+          }
+        }
+      }
+
+      if (buffer.trim()) {
+        const dataLines = buffer
+          .split('\n')
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trimStart());
+        if (dataLines.length > 0) {
+          handleSsePayload(dataLines.join('\n'));
+        }
+      }
+
+      if (!gotTerminalEvent) {
+        await fetchBootstrap(true);
+      } else if (finalMutatedState) {
         await fetchBootstrap(true);
         setWorkspaceRefreshSignal((n) => n + 1);
       } else {
         await refreshLogsOnly();
       }
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      setMessagesMap((prev) => ({
+        ...prev,
+        [resolvedChatId]: (prev[resolvedChatId] || []).map((m) =>
+          m.id === tempAssistantId || m.id.startsWith('stream-')
+            ? {
+                ...m,
+                content:
+                  m.content ||
+                  (language === 'ru'
+                    ? `Ошибка соединения: ${errMsg}`
+                    : `Connection error: ${errMsg}`),
+              }
+            : m,
+        ),
+      }));
     } finally {
       setSending(false);
+      setStreamingMessageId(null);
+      setStreamStatusText('');
     }
   };
 
@@ -478,11 +836,15 @@ export default function App() {
               draft={activeChatId ? draftsByChatId[activeChatId] || '' : ''}
               draftsByChatId={draftsByChatId}
               onDraftChange={handleDraftChange}
+              availableModels={availableDialogModels}
               selectedModel={selectedModel}
               onSelectModel={handleSelectModel}
+              apiBaseUrl={settings.openaiBaseUrl}
               reasoningEffort={reasoningEffort}
               onReasoningChange={handleReasoningChange}
               sending={sending}
+              streamingMessageId={streamingMessageId}
+              streamStatusText={streamStatusText}
               onSendMessage={handleSendMessage}
               onSubmitForm={handleSubmitForm}
             />

@@ -3,15 +3,18 @@ export type ThemeMode = 'light' | 'dark';
 export type ToolContextId = 'tasks' | 'calendar' | 'documents' | 'meetings' | 'telegram';
 export type ActiveViewMode = 'workspace' | 'admin' | 'settings';
 export type LeftTab = 'chats' | 'tools';
-export type DialogModelId =
-  | 'gpt-6-luna'
-  | 'gpt-6-terra'
-  | 'gpt-6-sol'
-  | 'gpt-6.2-luna'
-  | 'gpt-6.2-terra'
-  | 'gpt-6.2-sol';
-export type EchoCheckModelId = 'gpt-6-luna' | 'gpt-6.2-luna';
-export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
+export type ApiProviderId = 'openai' | 'google' | 'custom';
+export type ModelProviderId =
+  | 'openai'
+  | 'google'
+  | 'anthropic'
+  | 'deepseek'
+  | 'xai'
+  | 'qwen'
+  | 'other';
+export type DialogModelId = string;
+export type EchoCheckModelId = string;
+export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh';
 export type SttProvider = 'nemotron' | 'openai_whisper';
 
 export interface ReasoningStep {
@@ -295,6 +298,7 @@ export interface SettingsStatus {
   openaiModel: string;
   openaiCheckModel: string;
   reasoningEffort: ReasoningEffort;
+  reasoningByModel?: Record<string, ReasoningEffort>;
   sttProvider: SttProvider;
   hasSttOpenaiKey: boolean;
   sttOpenaiVerified: boolean;

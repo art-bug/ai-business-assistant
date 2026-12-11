@@ -15,7 +15,17 @@ import type {
   TelegramGroup,
   TelegramMessageItem,
 } from '../src/types.ts';
-import { DIALOG_MODELS, isDialogModelId, isEchoCheckModelId, isReasoningEffort } from '../src/models.ts';
+import {
+  getAvailableDialogModels,
+  getDefaultEchoCheckModelId,
+  getModelReasoningSpec,
+  isChatCapableModelId,
+  isDialogModelId,
+  isEchoCheckModelId,
+  isReasoningEffort,
+  matchDefaultModelId,
+  resolveGatewayModelId,
+} from '../src/models.ts';
 import { getNemotronStatus } from './nemotron.ts';
 import { convertUsdToRub } from './pricing.ts';
 
@@ -36,6 +46,7 @@ export interface StoredSettings {
   openaiModel: string;
   openaiCheckModel: string;
   reasoningEffort?: ReasoningEffort;
+  reasoningByModel?: Record<string, ReasoningEffort>;
   sttProvider?: SttProvider;
   sttOpenaiVerified?: boolean;
   sttOpenaiVerifyMessage?: string;
@@ -1051,34 +1062,70 @@ class WorkspaceStore {
       ? `${process.env.APP_URL.replace(/\/$/, '')}/auth/google/callback`
       : google.redirectUri;
 
-    const dialogModel = isDialogModelId(this.db.settings.openaiModel)
-      ? this.db.settings.openaiModel
-      : 'gpt-6-luna';
-    const checkModel = isEchoCheckModelId(this.db.settings.openaiCheckModel)
-      ? this.db.settings.openaiCheckModel
-      : 'gpt-6-luna';
-    const reasoningEffort: ReasoningEffort = isReasoningEffort(this.db.settings.reasoningEffort)
-      ? this.db.settings.reasoningEffort
-      : 'medium';
-    const sttProvider: SttProvider =
-      this.db.settings.sttProvider === 'openai_whisper' ? 'openai_whisper' : 'nemotron';
-
+    const baseUrl = this.getOpenAiBaseUrl();
     const storedModels = Array.isArray(this.db.settings.openaiAvailableModels)
       ? this.db.settings.openaiAvailableModels
       : [];
-    const availableModels = Array.from(
-      new Set([
-        ...DIALOG_MODELS.map((m) => m.id),
-        ...storedModels,
-      ]),
+    const availableModels = getAvailableDialogModels(baseUrl, storedModels).map(
+      (m) => m.id,
     );
+
+    const rawSavedModel =
+      isDialogModelId(this.db.settings.openaiModel) &&
+      isChatCapableModelId(this.db.settings.openaiModel)
+        ? this.db.settings.openaiModel.trim()
+        : '';
+    const resolvedSavedModel = rawSavedModel
+      ? resolveGatewayModelId(rawSavedModel, availableModels)
+      : '';
+    const dialogModel =
+      resolvedSavedModel && availableModels.includes(resolvedSavedModel)
+        ? resolvedSavedModel
+        : rawSavedModel || availableModels[0] || 'gpt-6.2-sol';
+
+    const defaultCheckModel = getDefaultEchoCheckModelId(baseUrl, availableModels);
+    const rawSavedCheck = isEchoCheckModelId(this.db.settings.openaiCheckModel)
+      ? this.db.settings.openaiCheckModel.trim()
+      : '';
+    const resolvedCheck = rawSavedCheck
+      ? resolveGatewayModelId(rawSavedCheck, availableModels)
+      : '';
+    const checkModel = resolvedCheck || defaultCheckModel;
+
+    const reasoningByModel: Record<string, ReasoningEffort> = {};
+    if (
+      this.db.settings.reasoningByModel &&
+      typeof this.db.settings.reasoningByModel === 'object'
+    ) {
+      for (const [k, v] of Object.entries(this.db.settings.reasoningByModel)) {
+        if (isDialogModelId(k) && isReasoningEffort(v)) {
+          reasoningByModel[k.trim()] = v;
+        }
+      }
+    }
+
+    let savedForActiveModel: ReasoningEffort | undefined = reasoningByModel[dialogModel];
+    if (!savedForActiveModel) {
+      const canonical = matchDefaultModelId(dialogModel);
+      if (canonical) {
+        savedForActiveModel =
+          reasoningByModel[canonical] ||
+          Object.entries(reasoningByModel).find(([k]) => matchDefaultModelId(k) === canonical)?.[1];
+      }
+    }
+    const reasoningEffort: ReasoningEffort = isReasoningEffort(savedForActiveModel)
+      ? savedForActiveModel
+      : getModelReasoningSpec(dialogModel, baseUrl).defaultEffort;
+    const sttProvider: SttProvider =
+      this.db.settings.sttProvider === 'openai_whisper' ? 'openai_whisper' : 'nemotron';
 
     return {
       hasOpenaiKey: Boolean(openai),
-      openaiBaseUrl: this.getOpenAiBaseUrl(),
+      openaiBaseUrl: baseUrl,
       openaiModel: dialogModel,
       openaiCheckModel: checkModel,
       reasoningEffort,
+      reasoningByModel,
       sttProvider,
       hasSttOpenaiKey: Boolean(dedicatedSttOpenai),
       sttOpenaiVerified: Boolean(this.db.settings.sttOpenaiVerified),

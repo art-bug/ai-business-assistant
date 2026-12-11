@@ -52,7 +52,13 @@ import {
   syncTelegramUpdates,
   verifyTelegramBotConnection,
 } from './server/telegram.ts';
-import { isDialogModelId, isEchoCheckModelId, isReasoningEffort } from './src/models.ts';
+import {
+  detectApiProvider,
+  getDefaultEchoCheckModelId,
+  isDialogModelId,
+  isEchoCheckModelId,
+  isReasoningEffort,
+} from './src/models.ts';
 import type {
   ChatMessage,
   ChatSession,
@@ -123,6 +129,8 @@ async function startServer() {
       clearMcpAuthToken?: boolean;
     };
     const db = store.getDb();
+    const prevBaseUrl = store.getOpenAiBaseUrl();
+    let baseUrlChanged = false;
     try {
       if (typeof mcpServerUrl === 'string') {
         db.settings.openaiMcpServerUrl = mcpServerUrl.trim()
@@ -140,7 +148,13 @@ async function startServer() {
         delete db.settings.secrets.mcpAuthTokenEnc;
       }
       if (typeof openaiBaseUrl === 'string') {
-        db.settings.openaiBaseUrl = validateOpenAiBaseUrl(openaiBaseUrl);
+        const validatedUrl = validateOpenAiBaseUrl(openaiBaseUrl);
+        if (validatedUrl !== prevBaseUrl) {
+          baseUrlChanged = true;
+          db.settings.openaiAvailableModels = [];
+          db.settings.openaiVerified = false;
+        }
+        db.settings.openaiBaseUrl = validatedUrl;
       }
     } catch (err) {
       res.status(400).json({
@@ -168,7 +182,25 @@ async function startServer() {
         activeKey,
       );
       if (discovered) {
+        if (discovered !== db.settings.openaiBaseUrl) {
+          baseUrlChanged = true;
+          db.settings.openaiAvailableModels = [];
+        }
         db.settings.openaiBaseUrl = discovered;
+      }
+    }
+
+    const effectiveBaseUrl = store.getOpenAiBaseUrl();
+    if (
+      activeKey &&
+      (baseUrlChanged ||
+        detectApiProvider(effectiveBaseUrl) === 'custom' ||
+        !db.settings.openaiAvailableModels?.length)
+    ) {
+      try {
+        await fetchOpenAiModels(activeKey, effectiveBaseUrl);
+      } catch {
+        // Optional model discovery if /models is unavailable
       }
     }
 
@@ -203,6 +235,28 @@ async function startServer() {
     }
   });
 
+  app.post('/api/settings/model-preferences', (req, res) => {
+    const { model, reasoningEffort } = req.body as {
+      model?: string;
+      reasoningEffort?: ReasoningEffort;
+    };
+    const db = store.getDb();
+    const cleanModel =
+      typeof model === 'string' && isDialogModelId(model.trim()) ? model.trim() : '';
+    if (cleanModel) {
+      db.settings.openaiModel = cleanModel;
+    }
+    if (isReasoningEffort(reasoningEffort)) {
+      db.settings.reasoningEffort = reasoningEffort;
+      if (cleanModel) {
+        if (!db.settings.reasoningByModel) db.settings.reasoningByModel = {};
+        db.settings.reasoningByModel[cleanModel] = reasoningEffort;
+      }
+    }
+    store.saveDb();
+    res.json({ settings: store.getPublicSettingsStatus() });
+  });
+
   app.post('/api/settings/openai/verify', async (req, res) => {
     const {
       apiKey,
@@ -218,6 +272,7 @@ async function startServer() {
       mcpAuthToken?: string;
     };
     const db = store.getDb();
+    const prevBaseUrl = store.getOpenAiBaseUrl();
     try {
       if (typeof apiKey === 'string' && apiKey.trim()) {
         db.settings.secrets.openaiApiKeyEnc = encryptSecret(apiKey.trim());
@@ -234,7 +289,11 @@ async function startServer() {
           : '';
       }
       if (typeof openaiBaseUrl === 'string') {
-        db.settings.openaiBaseUrl = validateOpenAiBaseUrl(openaiBaseUrl);
+        const validatedUrl = validateOpenAiBaseUrl(openaiBaseUrl);
+        if (validatedUrl !== prevBaseUrl) {
+          db.settings.openaiAvailableModels = [];
+        }
+        db.settings.openaiBaseUrl = validatedUrl;
       }
     } catch (err) {
       res.status(400).json({
@@ -246,15 +305,18 @@ async function startServer() {
 
     const keyToUse = store.getOpenAiKey();
     if (!keyToUse) {
-      res.status(400).json({ ok: false, message: 'Введите токен OpenAI' });
+      res.status(400).json({ ok: false, message: 'Введите API-токен' });
       return;
     }
+    let baseUrlToUse = store.getOpenAiBaseUrl();
+    const fallbackCheck = getDefaultEchoCheckModelId(
+      baseUrlToUse,
+      db.settings.openaiAvailableModels,
+    );
     const modelToVerify = isEchoCheckModelId(db.settings.openaiCheckModel)
       ? db.settings.openaiCheckModel
-      : 'gpt-6-luna';
+      : fallbackCheck;
     db.settings.openaiCheckModel = modelToVerify;
-
-    let baseUrlToUse = store.getOpenAiBaseUrl();
     if (
       baseUrlToUse === DEFAULT_OPENAI_BASE_URL &&
       db.settings.openaiMcpServerUrl &&
@@ -709,11 +771,17 @@ async function startServer() {
       return;
     }
 
-    if (typeof model === 'string' && isDialogModelId(model.trim())) {
-      db.settings.openaiModel = model.trim();
+    const cleanModel =
+      typeof model === 'string' && isDialogModelId(model.trim()) ? model.trim() : '';
+    if (cleanModel) {
+      db.settings.openaiModel = cleanModel;
     }
     if (isReasoningEffort(reasoningEffort)) {
       db.settings.reasoningEffort = reasoningEffort;
+      if (cleanModel) {
+        if (!db.settings.reasoningByModel) db.settings.reasoningByModel = {};
+        db.settings.reasoningByModel[cleanModel] = reasoningEffort;
+      }
     }
 
     if (!db.messages[chat.id]) db.messages[chat.id] = [];
@@ -789,6 +857,155 @@ async function startServer() {
       });
       store.saveDb();
       res.json({ userMessage, assistantMessage: errReply, chat, mutatedState: false });
+    }
+  });
+
+  app.post('/api/chats/:id/messages/stream', async (req, res) => {
+    const { text, language, model, reasoningEffort, selectedTelegramChatId } = req.body as {
+      text?: string;
+      language?: 'ru' | 'en';
+      model?: string;
+      reasoningEffort?: ReasoningEffort;
+      selectedTelegramChatId?: number;
+    };
+    const db = store.getDb();
+    const chat = db.chats.find((c) => c.id === req.params.id);
+    if (!chat) {
+      res.status(404).json({ error: 'Чат не найден' });
+      return;
+    }
+    const cleanText = (text || '').trim();
+    if (!cleanText) {
+      res.status(400).json({ error: 'Пустое сообщение' });
+      return;
+    }
+
+    const cleanModel =
+      typeof model === 'string' && isDialogModelId(model.trim()) ? model.trim() : '';
+    if (cleanModel) {
+      db.settings.openaiModel = cleanModel;
+    }
+    if (isReasoningEffort(reasoningEffort)) {
+      db.settings.reasoningEffort = reasoningEffort;
+      if (cleanModel) {
+        if (!db.settings.reasoningByModel) db.settings.reasoningByModel = {};
+        db.settings.reasoningByModel[cleanModel] = reasoningEffort;
+      }
+    }
+
+    if (!db.messages[chat.id]) db.messages[chat.id] = [];
+    const userMessage: ChatMessage = {
+      id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+      chatId: chat.id,
+      role: 'user',
+      content: cleanText,
+      createdAt: new Date().toISOString(),
+    };
+    db.messages[chat.id].push(userMessage);
+    chat.updatedAt = new Date().toISOString();
+    store.saveDb();
+
+    const parsedTgChatId =
+      typeof selectedTelegramChatId === 'number' && Number.isSafeInteger(selectedTelegramChatId)
+        ? selectedTelegramChatId
+        : undefined;
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let closed = false;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        closed = true;
+      }
+    });
+
+    const writeEvent = (payload: Record<string, unknown>) => {
+      if (closed || res.writableEnded || res.destroyed) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    const streamMessageId = `stream-${crypto.randomUUID().slice(0, 8)}`;
+    writeEvent({
+      type: 'start',
+      userMessage,
+      streamMessageId,
+    });
+
+    try {
+      const result = await runAgentTurn({
+        chat,
+        userText: cleanText,
+        language: language === 'en' ? 'en' : 'ru',
+        model: typeof model === 'string' ? model.trim() : undefined,
+        reasoningEffort: isReasoningEffort(reasoningEffort) ? reasoningEffort : undefined,
+        selectedTelegramChatId: parsedTgChatId,
+        excludeMessageId: userMessage.id,
+        onStreamEvent: (ev) => {
+          writeEvent(ev as unknown as Record<string, unknown>);
+        },
+      });
+      db.messages[chat.id].push(result.assistantMessage);
+      chat.updatedAt = new Date().toISOString();
+      store.saveDb();
+      writeEvent({
+        type: 'done',
+        userMessage,
+        assistantMessage: result.assistantMessage,
+        chat,
+        mutatedState: result.mutatedState,
+      });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const errReply: ChatMessage = {
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        chatId: chat.id,
+        role: 'assistant',
+        content: `Ошибка запроса к API: ${errMsg}`,
+        createdAt: new Date().toISOString(),
+        reasoningSteps: [
+          {
+            id: 'rs-err',
+            stepTitle: 'Вызов API модели',
+            toolNameRu: 'Запрос к модели',
+            thought: 'Возникла ошибка при обращении к модели.',
+            outcome: errMsg,
+          },
+        ],
+      };
+      db.messages[chat.id].push(errReply);
+      const errModule =
+        chat.kind === 'tool' && chat.toolId
+          ? (chat.toolId as 'tasks' | 'calendar' | 'documents' | 'meetings' | 'telegram')
+          : 'chat';
+      store.addLog({
+        module: errModule,
+        actionType: 'Ошибка ответа модели',
+        decisionSummary: `Сбой диалога «${chat.title}»`,
+        reasoningSummary: errMsg,
+        toolsCalledRu: ['Запрос к модели'],
+        status: 'error',
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        durationSec: 0.2,
+        costUsd: 0,
+      });
+      store.saveDb();
+      writeEvent({
+        type: 'error',
+        userMessage,
+        assistantMessage: errReply,
+        chat,
+        mutatedState: false,
+      });
+    } finally {
+      if (!res.writableEnded && !res.destroyed) {
+        res.end();
+      }
     }
   });
 

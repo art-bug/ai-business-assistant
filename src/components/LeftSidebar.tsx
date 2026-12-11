@@ -107,7 +107,7 @@ export function LeftSidebar({
               onLeftTabChange('chats');
               if (viewMode !== 'workspace') onViewModeChange('workspace');
             }}
-            className={`min-w-0 px-1.5 py-1.5 text-xs font-medium rounded-md transition-colors truncate cursor-pointer ${
+            className={`min-w-0 flex items-center justify-center text-center px-1.5 py-1.5 text-xs font-medium rounded-md transition-colors truncate cursor-pointer ${
               leftTab === 'chats' && viewMode === 'workspace'
                 ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -123,7 +123,7 @@ export function LeftSidebar({
               onLeftTabChange('tools');
               if (viewMode !== 'workspace') onViewModeChange('workspace');
             }}
-            className={`min-w-0 px-1.5 py-1.5 text-xs font-medium rounded-md transition-colors truncate cursor-pointer ${
+            className={`min-w-0 flex items-center justify-center text-center px-1.5 py-1.5 text-xs font-medium rounded-md transition-colors truncate cursor-pointer ${
               leftTab === 'tools' && viewMode === 'workspace'
                 ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -236,7 +236,7 @@ export function LeftSidebar({
                   key={id}
                   type="button"
                   onClick={() => onSelectTool(id)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs font-medium text-left transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-blue-600 text-white'
                       : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -274,7 +274,7 @@ export function LeftSidebar({
             onClick={() =>
               onViewModeChange(viewMode === 'admin' ? 'workspace' : 'admin')
             }
-            className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium text-center transition-colors whitespace-nowrap cursor-pointer ${
               viewMode === 'admin'
                 ? 'bg-orange-600 text-white'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-700'
@@ -289,7 +289,7 @@ export function LeftSidebar({
             onClick={() =>
               onViewModeChange(viewMode === 'settings' ? 'workspace' : 'settings')
             }
-            className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium text-center transition-colors whitespace-nowrap cursor-pointer ${
               viewMode === 'settings'
                 ? 'bg-blue-600 text-white'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-700'

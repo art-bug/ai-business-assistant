@@ -3,6 +3,8 @@ import {
   AudioLines,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   ExternalLink,
@@ -10,14 +12,19 @@ import {
   Loader2,
   XCircle,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ECHO_CHECK_MODELS,
+  API_PROVIDER_PRESETS,
+  DEFAULT_OPENAI_BASE_URL,
+  detectApiProvider,
+  getDefaultEchoCheckModelId,
   getDialogModelLabel,
+  getEchoCheckModels,
   isEchoCheckModelId,
   STT_PROVIDERS,
 } from '../models';
 import type {
+  ApiProviderId,
   EchoCheckModelId,
   Language,
   NemotronStatus,
@@ -42,8 +49,15 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [openaiToken, setOpenaiToken] = useState('');
   const [openaiBaseUrl, setOpenaiBaseUrl] = useState(
-    settings.openaiBaseUrl || 'https://api.openai.com/v1',
+    settings.openaiBaseUrl || DEFAULT_OPENAI_BASE_URL,
   );
+  const [selectedProvider, setSelectedProvider] = useState<ApiProviderId>(() =>
+    detectApiProvider(settings.openaiBaseUrl || DEFAULT_OPENAI_BASE_URL),
+  );
+  const [baseUrlExpandOpen, setBaseUrlExpandOpen] = useState(false);
+  const [mcpExpandOpen, setMcpExpandOpen] = useState(false);
+  const baseUrlInputRef = useRef<HTMLInputElement>(null);
+
   const [openaiCheckModel, setOpenaiCheckModel] = useState<EchoCheckModelId>(
     isEchoCheckModelId(settings.openaiCheckModel)
       ? settings.openaiCheckModel
@@ -60,6 +74,53 @@ export function SettingsView({
   const [openaiStatusOk, setOpenaiStatusOk] = useState<boolean | null>(
     settings.hasOpenaiKey ? settings.openaiVerified : null,
   );
+
+  const echoCheckOptions = useMemo(() => {
+    const sameSavedBaseUrl =
+      (openaiBaseUrl || '').trim().replace(/\/+$/, '').toLowerCase() ===
+      (settings.openaiBaseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+    return getEchoCheckModels(
+      openaiBaseUrl,
+      sameSavedBaseUrl ? settings.availableModels : undefined,
+    );
+  }, [openaiBaseUrl, settings.openaiBaseUrl, settings.availableModels]);
+
+  const [useCustomCheckModel, setUseCustomCheckModel] = useState(false);
+
+  const isCheckModelInPresets = echoCheckOptions.some(
+    (m) => m.id === openaiCheckModel,
+  );
+  const showCustomCheckInput =
+    useCustomCheckModel || (Boolean(openaiCheckModel.trim()) && !isCheckModelInPresets);
+
+  const defaultEchoCheckModel = useMemo(() => {
+    const sameSavedBaseUrl =
+      (openaiBaseUrl || '').trim().replace(/\/+$/, '').toLowerCase() ===
+      (settings.openaiBaseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+    return getDefaultEchoCheckModelId(
+      openaiBaseUrl,
+      sameSavedBaseUrl ? settings.availableModels : undefined,
+    );
+  }, [openaiBaseUrl, settings.openaiBaseUrl, settings.availableModels]);
+
+  const effectiveCheckModel: EchoCheckModelId =
+    openaiCheckModel.trim() || defaultEchoCheckModel;
+
+  const hasMultipleEchoProviders = useMemo(() => {
+    const providers = new Set(echoCheckOptions.map((m) => m.providerLabel));
+    return providers.size > 1;
+  }, [echoCheckOptions]);
+
+  const providerSummaryLabel = useMemo(() => {
+    if (selectedProvider === 'openai') return 'OpenAI';
+    if (selectedProvider === 'google') return 'Google';
+    try {
+      const host = new URL(openaiBaseUrl.trim()).hostname;
+      return host || (language === 'ru' ? 'Свой шлюз' : 'Custom gateway');
+    } catch {
+      return language === 'ru' ? 'Свой шлюз' : 'Custom gateway';
+    }
+  }, [selectedProvider, openaiBaseUrl, language]);
 
   const [sttProvider, setSttProvider] = useState<SttProvider>(
     settings.sttProvider === 'openai_whisper' ? 'openai_whisper' : 'nemotron',
@@ -98,7 +159,9 @@ export function SettingsView({
   );
 
   useEffect(() => {
-    setOpenaiBaseUrl(settings.openaiBaseUrl || 'https://api.openai.com/v1');
+    const nextBaseUrl = settings.openaiBaseUrl || DEFAULT_OPENAI_BASE_URL;
+    setOpenaiBaseUrl(nextBaseUrl);
+    setSelectedProvider(detectApiProvider(nextBaseUrl));
     setOpenaiCheckModel(
       isEchoCheckModelId(settings.openaiCheckModel)
         ? settings.openaiCheckModel
@@ -233,16 +296,48 @@ export function SettingsView({
     }
   };
 
+  const handleProviderSelect = (nextProvider: ApiProviderId) => {
+    setSelectedProvider(nextProvider);
+    if (nextProvider === 'custom') {
+      const currentDetected = detectApiProvider(openaiBaseUrl);
+      if (currentDetected !== 'custom') {
+        setOpenaiBaseUrl('');
+      }
+      window.setTimeout(() => baseUrlInputRef.current?.focus(), 0);
+      return;
+    }
+    const preset = API_PROVIDER_PRESETS.find((p) => p.id === nextProvider);
+    if (preset) {
+      setOpenaiBaseUrl(preset.baseUrl);
+      const nextEchoList = getEchoCheckModels(preset.baseUrl);
+      const nextDefault = getDefaultEchoCheckModelId(preset.baseUrl);
+      if (!nextEchoList.some((m) => m.id === openaiCheckModel) && nextDefault) {
+        setOpenaiCheckModel(nextDefault);
+        setUseCustomCheckModel(false);
+      }
+    }
+  };
+
+  const handleBaseUrlInputChange = (rawUrl: string) => {
+    setOpenaiBaseUrl(rawUrl);
+    const detected = rawUrl.trim() ? detectApiProvider(rawUrl) : selectedProvider;
+    setSelectedProvider(detected);
+  };
+
   const handleSaveOpenai = async () => {
     setOpenaiBusy(true);
     try {
+      const targetBaseUrl =
+        openaiBaseUrl.trim() ||
+        API_PROVIDER_PRESETS.find((p) => p.id === selectedProvider)?.baseUrl ||
+        DEFAULT_OPENAI_BASE_URL;
       const res = await fetch('/api/settings/openai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           apiKey: openaiToken.trim() || undefined,
-          openaiBaseUrl: openaiBaseUrl.trim(),
-          openaiCheckModel,
+          openaiBaseUrl: targetBaseUrl,
+          openaiCheckModel: effectiveCheckModel,
           mcpServerUrl,
           mcpAuthToken: mcpAuthToken.trim() || undefined,
         }),
@@ -250,19 +345,20 @@ export function SettingsView({
       const data = (await res.json()) as { settings?: SettingsStatus; error?: string };
       if (!res.ok) {
         setOpenaiStatusOk(false);
-        setOpenaiStatusText(data.error || 'Ошибка сохранения настроек OpenAI');
+        setOpenaiStatusText(data.error || 'Ошибка сохранения настроек API');
         return;
       }
       if (data.settings) {
         onSettingsUpdated(data.settings);
         setOpenaiBaseUrl(data.settings.openaiBaseUrl);
+        setSelectedProvider(detectApiProvider(data.settings.openaiBaseUrl));
       }
       setOpenaiToken('');
       setMcpAuthToken('');
       setOpenaiStatusText(
         mcpServerUrl.trim()
-          ? 'Параметры OpenAI / шлюза и MCP-сервера сохранены на сервере'
-          : 'Параметры OpenAI / шлюза сохранены на сервере',
+          ? 'Параметры подключения API и MCP-сервера сохранены на сервере'
+          : 'Параметры подключения API сохранены на сервере',
       );
       setOpenaiStatusOk(null);
       onLogRefresh();
@@ -274,13 +370,17 @@ export function SettingsView({
   const handleVerifyOpenai = async () => {
     setOpenaiBusy(true);
     try {
+      const targetBaseUrl =
+        openaiBaseUrl.trim() ||
+        API_PROVIDER_PRESETS.find((p) => p.id === selectedProvider)?.baseUrl ||
+        DEFAULT_OPENAI_BASE_URL;
       const res = await fetch('/api/settings/openai/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           apiKey: openaiToken.trim() || undefined,
-          openaiBaseUrl: openaiBaseUrl.trim(),
-          checkModel: openaiCheckModel,
+          openaiBaseUrl: targetBaseUrl,
+          checkModel: effectiveCheckModel,
           mcpServerUrl,
           mcpAuthToken: mcpAuthToken.trim() || undefined,
         }),
@@ -295,6 +395,7 @@ export function SettingsView({
       if (data.settings) {
         onSettingsUpdated(data.settings);
         setOpenaiBaseUrl(data.settings.openaiBaseUrl);
+        setSelectedProvider(detectApiProvider(data.settings.openaiBaseUrl));
       }
       if (data.ok) {
         setOpenaiToken('');
@@ -640,80 +741,235 @@ export function SettingsView({
                 </button>
               </div>
 
-              {/* Echo check model directly below main OpenAI token */}
-              <div>
+              {/* Echo check model directly below main API token (lightest models suggested, unrestricted custom ID allowed) */}
+              <div className="space-y-1.5">
                 <label
                   htmlFor="echo-check-model-select"
-                  className="block text-[11px] text-slate-500 mb-1"
+                  className="block text-[11px] font-medium text-slate-600 dark:text-slate-400"
                 >
                   {language === 'ru'
-                    ? 'Модель для эхо-проверки токена'
-                    : 'Model for token echo check'}
+                    ? 'Модель для проверки токена'
+                    : 'Model for token check'}
                 </label>
                 <select
                   id="echo-check-model-select"
                   data-testid="echo-check-model-select"
-                  value={openaiCheckModel}
-                  onChange={(e) =>
-                    handleCheckModelChange(e.target.value as EchoCheckModelId)
-                  }
+                  value={showCustomCheckInput ? '__custom__' : effectiveCheckModel}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '__custom__') {
+                      setUseCustomCheckModel(true);
+                      return;
+                    }
+                    setUseCustomCheckModel(false);
+                    void handleCheckModelChange(val as EchoCheckModelId);
+                  }}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-medium outline-none focus:border-blue-500 cursor-pointer"
                 >
-                  {ECHO_CHECK_MODELS.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {language === 'en' ? m.labelEn : m.labelRu}
-                    </option>
-                  ))}
+                  {echoCheckOptions.map((m) => {
+                    const label = language === 'en' ? m.labelEn : m.labelRu;
+                    return (
+                      <option key={m.id} value={m.id}>
+                        {hasMultipleEchoProviders ? `${m.providerLabel} · ${label}` : label}
+                      </option>
+                    );
+                  })}
+                  <option value="__custom__">
+                    {language === 'ru'
+                      ? 'Другая модель (указать ID)...'
+                      : 'Other model (enter ID)...'}
+                  </option>
                 </select>
+
+                {showCustomCheckInput && (
+                  <input
+                    type="text"
+                    data-testid="echo-check-custom-model-input"
+                    value={openaiCheckModel}
+                    onChange={(e) => setOpenaiCheckModel(e.target.value)}
+                    onBlur={() => {
+                      const trimmed = openaiCheckModel.trim();
+                      if (trimmed) {
+                        void handleCheckModelChange(trimmed);
+                      }
+                    }}
+                    placeholder={
+                      language === 'ru'
+                        ? 'Введите ID модели, например openai/gpt-6-luna'
+                        : 'Enter model ID, e.g. openai/gpt-6-luna'
+                    }
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
+                  />
+                )}
               </div>
 
-              <div>
-                <label className="block text-[11px] text-slate-500 mb-1">
-                  OpenAI API Base URL (для шлюза — https://.../v1, иначе авто или OpenAI)
-                </label>
-                <input
-                  type="url"
-                  value={openaiBaseUrl}
-                  onChange={(e) => setOpenaiBaseUrl(e.target.value)}
-                  placeholder="https://api.openai.com/v1"
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
-                />
-              </div>
+              {/* Outer Collapsible Expand: Provider & Base URL (+ Nested MCP Expand) */}
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 overflow-hidden">
+                <button
+                  type="button"
+                  data-testid="base-url-expand-toggle"
+                  aria-expanded={baseUrlExpandOpen}
+                  onClick={() => setBaseUrlExpandOpen((prev) => !prev)}
+                  className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-900/70 transition-colors cursor-pointer"
+                >
+                  <span>
+                    {language === 'ru'
+                      ? 'Провайдер и адрес API (Base URL)'
+                      : 'Provider & API Base URL'}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-normal text-slate-500 dark:text-slate-400 shrink-0">
+                    <span className="truncate max-w-[160px]">{providerSummaryLabel}</span>
+                    {baseUrlExpandOpen ? (
+                      <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                  </span>
+                </button>
 
-              <div>
-                <label className="block text-[11px] text-slate-500 mb-1">
-                  MCP-сервер (URL, необязательно)
-                </label>
-                <input
-                  type="url"
-                  value={mcpServerUrl}
-                  onChange={(e) => setMcpServerUrl(e.target.value)}
-                  placeholder="https://example.com/mcp"
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
-                />
-              </div>
+                {baseUrlExpandOpen && (
+                  <div className="px-3 pb-3 pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
+                    <div>
+                      <label
+                        htmlFor="api-provider-select"
+                        className="block text-[11px] text-slate-500 mb-1"
+                      >
+                        {language === 'ru' ? 'Провайдер' : 'Provider'}
+                      </label>
+                      <select
+                        id="api-provider-select"
+                        data-testid="api-provider-select"
+                        value={selectedProvider}
+                        onChange={(e) =>
+                          handleProviderSelect(e.target.value as ApiProviderId)
+                        }
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium outline-none focus:border-blue-500 cursor-pointer"
+                      >
+                        {API_PROVIDER_PRESETS.map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            {preset.label}
+                          </option>
+                        ))}
+                        <option value="custom">
+                          {language === 'ru'
+                            ? 'Свой шлюз (Custom URL)'
+                            : 'Custom Gateway URL'}
+                        </option>
+                      </select>
+                    </div>
 
-              <div>
-                <label className="block text-[11px] text-slate-500 mb-1">
-                  Bearer-токен MCP (необязательно)
-                </label>
-                <input
-                  type="password"
-                  value={mcpAuthToken}
-                  onChange={(e) => setMcpAuthToken(e.target.value)}
-                  placeholder={
-                    settings.hasMcpAuthToken
-                      ? '•••••••••••• (введите новый для замены)'
-                      : 'Оставьте пустым, чтобы передавать токен OpenAI'
-                  }
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
-                />
+                    <div>
+                      <label
+                        htmlFor="openai-base-url-input"
+                        className="block text-[11px] text-slate-500 mb-1"
+                      >
+                        {language === 'ru'
+                          ? 'Base URL (адрес API или шлюза)'
+                          : 'Base URL (API or gateway endpoint)'}
+                      </label>
+                      <input
+                        ref={baseUrlInputRef}
+                        id="openai-base-url-input"
+                        data-testid="openai-base-url-input"
+                        type="url"
+                        value={openaiBaseUrl}
+                        onChange={(e) => handleBaseUrlInputChange(e.target.value)}
+                        placeholder={DEFAULT_OPENAI_BASE_URL}
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
+                      />
+                      <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">
+                        {selectedProvider === 'custom'
+                          ? language === 'ru'
+                            ? 'Для шлюза в чатах автоматически отобразятся все доступные в нём чат-модели.'
+                            : 'Chats will automatically show all chat-capable models available in this gateway.'
+                          : language === 'ru'
+                            ? 'Можно выбрать провайдера выше или ввести адрес собственного OpenAI-совместимого шлюза.'
+                            : 'Pick a provider above or type a custom OpenAI-compatible gateway URL.'}
+                      </p>
+                    </div>
+
+                    {/* Nested Inner Collapsible Expand: MCP Server & Bearer Token */}
+                    <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800">
+                      <button
+                        type="button"
+                        data-testid="mcp-expand-toggle"
+                        aria-expanded={mcpExpandOpen}
+                        onClick={() => setMcpExpandOpen((prev) => !prev)}
+                        className="w-full py-1.5 flex items-center justify-between gap-2 text-left text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
+                      >
+                        <span>
+                          {language === 'ru'
+                            ? 'MCP-сервер и Bearer-токен'
+                            : 'MCP Server & Bearer Token'}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-normal text-slate-400 shrink-0">
+                          {mcpServerUrl.trim() && (
+                            <span>{language === 'ru' ? 'указан' : 'configured'}</span>
+                          )}
+                          {mcpExpandOpen ? (
+                            <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                        </span>
+                      </button>
+
+                      {mcpExpandOpen && (
+                        <div className="pt-2 space-y-2.5">
+                          <div>
+                            <label
+                              htmlFor="mcp-server-url-input"
+                              className="block text-[11px] text-slate-500 mb-1"
+                            >
+                              {language === 'ru'
+                                ? 'MCP-сервер (URL, необязательно)'
+                                : 'MCP Server URL (optional)'}
+                            </label>
+                            <input
+                              id="mcp-server-url-input"
+                              data-testid="mcp-server-url-input"
+                              type="url"
+                              value={mcpServerUrl}
+                              onChange={(e) => setMcpServerUrl(e.target.value)}
+                              placeholder="https://example.com/mcp"
+                              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
+                            />
+                          </div>
+
+                          <div>
+                            <label
+                              htmlFor="mcp-bearer-token-input"
+                              className="block text-[11px] text-slate-500 mb-1"
+                            >
+                              {language === 'ru'
+                                ? 'Bearer-токен MCP (необязательно)'
+                                : 'MCP Bearer Token (optional)'}
+                            </label>
+                            <input
+                              id="mcp-bearer-token-input"
+                              data-testid="mcp-bearer-token-input"
+                              type="password"
+                              value={mcpAuthToken}
+                              onChange={(e) => setMcpAuthToken(e.target.value)}
+                              placeholder={
+                                settings.hasMcpAuthToken
+                                  ? '•••••••••••• (введите новый для замены)'
+                                  : 'Оставьте пустым, чтобы передавать основной API-токен'
+                              }
+                              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Проверка отправляет эхо-запрос к модели{' '}
                 <span className="font-medium text-slate-700 dark:text-slate-300">
-                  {getDialogModelLabel(openaiCheckModel, language)}
+                  {getDialogModelLabel(effectiveCheckModel, language)}
                 </span>
                 . При наличии MCP-сервера запрашивается список инструментов с Bearer-авторизацией.
               </p>

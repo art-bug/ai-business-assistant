@@ -1,4 +1,5 @@
 import OpenAI, { toFile } from 'openai';
+import { resolveGatewayModelId } from '../src/models.ts';
 import type { CalendarEvent, TodoistProject, TodoistTask } from '../src/types.ts';
 import {
   calculateCostUsd,
@@ -146,11 +147,7 @@ export async function verifyOpenAiEcho(
   const echoToken = `ECHO_OK_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 
   const available = store.getDb().settings.openaiAvailableModels || [];
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const matchedModel =
-    available.find((m) => m === modelName) ||
-    available.find((m) => norm(m) === norm(modelName)) ||
-    modelName;
+  const matchedModel = resolveGatewayModelId(modelName, available);
 
   try {
     let reply = '';

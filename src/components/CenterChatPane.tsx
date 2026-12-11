@@ -1,22 +1,28 @@
 import {
+  BrainCircuit,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Cpu,
   Loader2,
   Mic,
+  Search,
   Send,
+  SlidersHorizontal,
   Square,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatRub, formatSec, I18N } from '../i18n';
 import {
-  DIALOG_MODELS,
   getDialogModelLabel,
+  getModelReasoningSpec,
   getReasoningLabel,
+  normalizeReasoningForModel,
   REASONING_LEVELS,
 } from '../models';
+import type { DialogModelMeta } from '../models';
 import type {
   ChatMessage,
   ChatSession,
@@ -34,11 +40,15 @@ interface CenterChatPaneProps {
   draft: string;
   draftsByChatId: Record<string, string>;
   onDraftChange: (chatId: string, value: string) => void;
+  availableModels: DialogModelMeta[];
   selectedModel: DialogModelId;
   onSelectModel: (model: DialogModelId) => void;
+  apiBaseUrl?: string;
   reasoningEffort: ReasoningEffort;
   onReasoningChange: (effort: ReasoningEffort) => void;
   sending: boolean;
+  streamingMessageId?: string | null;
+  streamStatusText?: string;
   onSendMessage: (text: string, targetChatId?: string) => Promise<void>;
   onSubmitForm: (
     formId: string,
@@ -287,11 +297,15 @@ export function CenterChatPane({
   draft,
   draftsByChatId,
   onDraftChange,
+  availableModels,
   selectedModel,
   onSelectModel,
+  apiBaseUrl,
   reasoningEffort,
   onReasoningChange,
   sending,
+  streamingMessageId,
+  streamStatusText,
   onSendMessage,
   onSubmitForm,
 }: CenterChatPaneProps) {
@@ -302,6 +316,8 @@ export function CenterChatPane({
   const [transcribing, setTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [openMenu, setOpenMenu] = useState<'model' | 'reasoning' | null>(null);
+  const [modelSearch, setModelSearch] = useState('');
+  const [expandedModelGroups, setExpandedModelGroups] = useState<Record<string, boolean>>({});
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -319,9 +335,24 @@ export function CenterChatPane({
     draftsRef.current = draftsByChatId;
   }, [draftsByChatId]);
 
+  const lastMessageContentLen = messages[messages.length - 1]?.content?.length || 0;
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, sending, chat?.id]);
+    bottomRef.current?.scrollIntoView({
+      behavior: streamingMessageId ? 'auto' : 'smooth',
+    });
+  }, [messages.length, lastMessageContentLen, sending, chat?.id, streamingMessageId]);
+
+  useEffect(() => {
+    if (openMenu !== 'model') {
+      setModelSearch('');
+      return;
+    }
+    const activeModelMeta = availableModels.find((m) => m.id === selectedModel);
+    const activeGroup = activeModelMeta?.providerLabel || availableModels[0]?.providerLabel;
+    if (activeGroup) {
+      setExpandedModelGroups({ [activeGroup]: true });
+    }
+  }, [openMenu, availableModels, selectedModel]);
 
   useEffect(() => {
     return () => {
@@ -472,11 +503,62 @@ export function CenterChatPane({
     await onSendMessage(text, chat.id);
   };
 
+  const reasoningSpec = useMemo(
+    () => getModelReasoningSpec(selectedModel, apiBaseUrl),
+    [selectedModel, apiBaseUrl],
+  );
+  const activeReasoning = useMemo(
+    () => normalizeReasoningForModel(reasoningEffort, selectedModel, apiBaseUrl),
+    [reasoningEffort, selectedModel, apiBaseUrl],
+  );
+
+  useEffect(() => {
+    if (!reasoningSpec.supported && openMenu === 'reasoning') {
+      setOpenMenu(null);
+    }
+  }, [reasoningSpec.supported, openMenu]);
+
   const reasoningIndex = Math.max(
     0,
-    REASONING_LEVELS.findIndex((item) => item.id === reasoningEffort),
+    REASONING_LEVELS.findIndex((item) => item.id === activeReasoning),
   );
-  const currentReasoningMeta = REASONING_LEVELS[reasoningIndex] || REASONING_LEVELS[1];
+  const currentReasoningMeta =
+    reasoningSpec.options.find((item) => item.id === activeReasoning) ||
+    reasoningSpec.options[0] ||
+    REASONING_LEVELS[1];
+
+  const groupedFilteredModels = useMemo(() => {
+    const q = modelSearch.trim().toLowerCase();
+    const filtered = q
+      ? availableModels.filter((m) => {
+          const label = (language === 'en' ? m.labelEn : m.labelRu).toLowerCase();
+          return (
+            label.includes(q) ||
+            m.id.toLowerCase().includes(q) ||
+            m.providerLabel.toLowerCase().includes(q)
+          );
+        })
+      : availableModels;
+
+    const map = new Map<string, DialogModelMeta[]>();
+    for (const m of filtered) {
+      const key = m.providerLabel || 'Other';
+      const bucket = map.get(key);
+      if (bucket) bucket.push(m);
+      else map.set(key, [m]);
+    }
+    const entries = Array.from(map.entries());
+    const showGroupHeaders = entries.length > 1;
+    return entries.map(([providerTitle, items]) => ({
+      key: providerTitle,
+      title: showGroupHeaders ? providerTitle : '',
+      items,
+    }));
+  }, [availableModels, modelSearch, language]);
+
+  const hasActiveStreamingBubble = Boolean(
+    streamingMessageId && messages.some((m) => m.id === streamingMessageId),
+  );
 
   return (
     <section
@@ -510,6 +592,7 @@ export function CenterChatPane({
         {messages.map((msg) => {
           const isUser = msg.role === 'user';
           const isReasonOpen = Boolean(expandedReasoning[msg.id]);
+          const isStreamingThis = Boolean(streamingMessageId && msg.id === streamingMessageId);
 
           return (
             <div
@@ -523,7 +606,34 @@ export function CenterChatPane({
                     : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-800'
                 }`}
               >
-                <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+                {msg.content ? (
+                  <div className="whitespace-pre-wrap break-words">
+                    {msg.content}
+                    {isStreamingThis && (
+                      <span
+                        aria-hidden="true"
+                        className="inline-block w-1.5 h-3.5 ml-0.5 align-middle rounded-[1px] bg-blue-600 dark:bg-blue-400 animate-pulse"
+                      />
+                    )}
+                  </div>
+                ) : isStreamingThis ? (
+                  <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 py-0.5">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 shrink-0" />
+                    <span>
+                      {streamStatusText ||
+                        (language === 'ru'
+                          ? 'Ассистент формирует ответ...'
+                          : 'Assistant is responding...')}
+                    </span>
+                  </div>
+                ) : null}
+
+                {isStreamingThis && msg.content && streamStatusText && (
+                  <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <Loader2 className="w-3 h-3 animate-spin text-blue-600 shrink-0" />
+                    <span className="truncate">{streamStatusText}</span>
+                  </div>
+                )}
 
                 {/* Interactive Agent Form */}
                 {!isUser && msg.form && (
@@ -570,7 +680,7 @@ export function CenterChatPane({
                                 {idx + 1}. {step.stepTitle}
                               </span>
                               {step.durationMs !== undefined && (
-                                <span className="font-mono text-[10px] text-slate-400">
+                                <span className="font-mono tabular-nums text-[10px] text-slate-400">
                                   {(step.durationMs / 1000).toFixed(1)} {t.secUnit}
                                 </span>
                               )}
@@ -604,19 +714,26 @@ export function CenterChatPane({
                     {msg.metrics.reasoningEffort && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span>{getReasoningLabel(msg.metrics.reasoningEffort, language)}</span>
+                        <span>
+                          {getReasoningLabel(
+                            msg.metrics.reasoningEffort,
+                            language,
+                            msg.metrics.model,
+                            apiBaseUrl,
+                          )}
+                        </span>
                       </>
                     )}
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono">
+                    <span className="font-mono tabular-nums">
                       {msg.metrics.totalTokens.toLocaleString('ru-RU')} {t.tokensUnit}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono">
+                    <span className="font-mono tabular-nums">
                       {formatSec(msg.metrics.durationSec)} {t.secUnit}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono text-slate-600 dark:text-slate-300 font-medium">
+                    <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300 font-medium">
                       {formatRub(msg.metrics.costRub)}
                     </span>
                   </div>
@@ -626,7 +743,7 @@ export function CenterChatPane({
           );
         })}
 
-        {sending && (
+        {sending && !hasActiveStreamingBubble && (
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 px-1">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
             <span>
@@ -653,7 +770,7 @@ export function CenterChatPane({
         )}
 
         <div className="relative rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2 focus-within:border-blue-500 transition-colors">
-          {/* Codex-style Upward Popover: Model Selector */}
+          {/* Upward Popover: Unrestricted Searchable Model Selector */}
           {openMenu === 'model' && (
             <div
               ref={popoverRef}
@@ -661,109 +778,403 @@ export function CenterChatPane({
               aria-label={language === 'ru' ? 'Модель диалога' : 'Dialog model'}
               className="absolute bottom-full left-0 right-0 mb-2 rounded-xl border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-2xl py-1.5 z-40"
             >
-              <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                {language === 'ru' ? 'Модель для диалога' : 'Dialog model'}
+              <div className="px-3 py-1 flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  {language === 'ru' ? 'Модель для диалога' : 'Dialog model'}
+                </span>
+                <span className="text-[10px] font-mono tabular-nums text-slate-400">
+                  {availableModels.length}
+                </span>
               </div>
-              <div className="max-h-60 overflow-y-auto px-1 space-y-0.5">
-                {DIALOG_MODELS.map((model) => {
-                  const active = model.id === selectedModel;
-                  const label = language === 'en' ? model.labelEn : model.labelRu;
-                  const tier = language === 'en' ? model.tierEn : model.tierRu;
-                  return (
-                    <button
-                      key={model.id}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      onClick={() => {
-                        onSelectModel(model.id);
-                        setOpenMenu(null);
-                      }}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
-                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium truncate">{label}</div>
-                        <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
-                          {tier}
-                        </div>
+
+              {availableModels.length > 10 && (
+                <div className="px-2 pb-1.5">
+                  <div className="relative">
+                    <Search className="w-3 h-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      autoFocus
+                      data-testid="chat-model-search"
+                      value={modelSearch}
+                      onChange={(e) => setModelSearch(e.target.value)}
+                      placeholder={
+                        language === 'ru' ? 'Поиск модели...' : 'Search model...'
+                      }
+                      className="w-full pl-7 pr-2.5 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="max-h-64 overflow-y-auto px-1 space-y-1">
+                {groupedFilteredModels.length === 0 ? (
+                  <div className="px-3 py-4 text-center text-[11px] text-slate-400">
+                    {language === 'ru' ? 'Модели не найдены' : 'No models found'}
+                  </div>
+                ) : (
+                  groupedFilteredModels.map((group) => {
+                    const isCollapsible = Boolean(group.title);
+                    const isSearching = modelSearch.trim().length > 0;
+                    const isExpanded = !isCollapsible || isSearching || Boolean(expandedModelGroups[group.key]);
+                    const hasActiveInGroup = group.items.some((m) => m.id === selectedModel);
+
+                    return (
+                      <div
+                        key={group.key}
+                        className={
+                          isCollapsible
+                            ? 'rounded-lg border border-slate-100 dark:border-slate-800/80 overflow-hidden'
+                            : 'space-y-0.5'
+                        }
+                      >
+                        {isCollapsible && (
+                          <button
+                            type="button"
+                            data-testid={`model-group-toggle-${group.key.toLowerCase()}`}
+                            aria-expanded={isExpanded}
+                            onClick={() =>
+                              setExpandedModelGroups((prev) => ({
+                                ...prev,
+                                [group.key]: !prev[group.key],
+                              }))
+                            }
+                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left bg-slate-50/80 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                          >
+                            <span className="flex items-center gap-1.5 min-w-0">
+                              {isExpanded ? (
+                                <ChevronDown className="w-3 h-3 shrink-0 text-slate-400" />
+                              ) : (
+                                <ChevronRight className="w-3 h-3 shrink-0 text-slate-400" />
+                              )}
+                              <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate">
+                                {group.title}
+                              </span>
+                              {hasActiveInGroup && (
+                                <span
+                                  aria-hidden="true"
+                                  className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 shrink-0"
+                                />
+                              )}
+                            </span>
+                            <span className="font-mono tabular-nums text-[10px] text-slate-400 shrink-0">
+                              {group.items.length}
+                            </span>
+                          </button>
+                        )}
+
+                        {isExpanded && (
+                          <div className={isCollapsible ? 'p-1 space-y-0.5 bg-white dark:bg-slate-900' : 'space-y-0.5'}>
+                            {group.items.map((model) => {
+                              const active = model.id === selectedModel;
+                              const label = language === 'en' ? model.labelEn : model.labelRu;
+                              const tier = language === 'en' ? model.tierEn : model.tierRu;
+                              return (
+                                <button
+                                  key={model.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={active}
+                                  onClick={() => {
+                                    onSelectModel(model.id);
+                                    setOpenMenu(null);
+                                  }}
+                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
+                                    active
+                                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
+                                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium truncate">{label}</div>
+                                    <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                                      {tier}
+                                    </div>
+                                  </div>
+                                  {active && (
+                                    <Check className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                      {active && (
-                        <Check className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                      )}
-                    </button>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
             </div>
           )}
 
-          {/* Codex-style Upward Popover: Reasoning Effort Slider */}
-          {openMenu === 'reasoning' && (
+          {/* Provider-Adaptive Upward Popover: Reasoning / Thinking Selector */}
+          {openMenu === 'reasoning' && reasoningSpec.supported && (
             <div
               ref={popoverRef}
               role="dialog"
-              aria-label={language === 'ru' ? 'Глубина рассуждений' : 'Reasoning effort'}
+              data-testid="chat-reasoning-popover"
+              aria-label={language === 'en' ? reasoningSpec.titleEn : reasoningSpec.titleRu}
               className="absolute bottom-full left-0 right-0 mb-2 rounded-xl border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-2xl p-3 z-40 space-y-2.5"
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                  {language === 'ru' ? 'Глубина рассуждений' : 'Reasoning depth'}
-                </span>
-                <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
-                  {language === 'en'
-                    ? currentReasoningMeta.labelEn
-                    : currentReasoningMeta.labelRu}
-                </span>
-              </div>
+              {/* 1. OpenAI: preserve exact existing Codex slider style */}
+              {reasoningSpec.uiStyle === 'openai_codex' && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                      {language === 'ru' ? 'Глубина рассуждений' : 'Reasoning depth'}
+                    </span>
+                    <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                      {language === 'en'
+                        ? currentReasoningMeta.labelEn
+                        : currentReasoningMeta.labelRu}
+                    </span>
+                  </div>
 
-              <div className="space-y-2">
-                <input
-                  type="range"
-                  min={0}
-                  max={REASONING_LEVELS.length - 1}
-                  step={1}
-                  value={reasoningIndex}
-                  aria-label={
-                    language === 'ru' ? 'Ползунок глубины рассуждений' : 'Reasoning slider'
-                  }
-                  onChange={(e) => {
-                    const idx = Number(e.target.value);
-                    const target = REASONING_LEVELS[idx];
-                    if (target) onReasoningChange(target.id);
-                  }}
-                  className="w-full h-1.5 rounded-lg accent-blue-600 cursor-pointer"
-                />
+                  <div className="space-y-2">
+                    <input
+                      type="range"
+                      min={0}
+                      max={REASONING_LEVELS.length - 1}
+                      step={1}
+                      value={reasoningIndex}
+                      aria-label={
+                        language === 'ru'
+                          ? 'Ползунок глубины рассуждений'
+                          : 'Reasoning slider'
+                      }
+                      onChange={(e) => {
+                        const idx = Number(e.target.value);
+                        const target = REASONING_LEVELS[idx];
+                        if (target) onReasoningChange(target.id);
+                      }}
+                      className="w-full h-1.5 rounded-lg accent-blue-600 cursor-pointer"
+                    />
 
-                <div className="grid grid-cols-4 gap-1">
-                  {REASONING_LEVELS.map((level) => {
-                    const active = level.id === reasoningEffort;
-                    return (
+                    <div className="grid grid-cols-4 gap-1">
+                      {REASONING_LEVELS.map((level) => {
+                        const active = level.id === activeReasoning;
+                        return (
+                          <button
+                            key={level.id}
+                            type="button"
+                            onClick={() => onReasoningChange(level.id)}
+                            className={`px-1 py-1 rounded-md text-[10px] font-medium transition-colors cursor-pointer text-center truncate ${
+                              active
+                                ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                                : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {language === 'en' ? level.shortEn : level.shortRu}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug pt-0.5 border-t border-slate-100 dark:border-slate-800">
+                    {language === 'en'
+                      ? currentReasoningMeta.descEn
+                      : currentReasoningMeta.descRu}
+                  </p>
+                </>
+              )}
+
+              {/* 2. Google Gemini: Thinking Mode & Budget Rows */}
+              {reasoningSpec.uiStyle === 'google_thinking' && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                      {language === 'en' ? reasoningSpec.titleEn : reasoningSpec.titleRu}
+                    </span>
+                    <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                      {language === 'en'
+                        ? currentReasoningMeta.labelEn
+                        : currentReasoningMeta.labelRu}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    {reasoningSpec.options.map((opt) => {
+                      const active = opt.id === activeReasoning;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onReasoningChange(opt.id)}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
+                              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-transparent'
+                          }`}
+                        >
+                          <span className="text-xs font-medium">
+                            {language === 'en' ? opt.labelEn : opt.labelRu}
+                          </span>
+                          <span className="font-mono tabular-nums text-[10px] text-slate-400 dark:text-slate-500">
+                            {language === 'en' ? opt.hintEn : opt.hintRu}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug pt-0.5 border-t border-slate-100 dark:border-slate-800">
+                    {language === 'en'
+                      ? currentReasoningMeta.descEn
+                      : currentReasoningMeta.descRu}
+                  </p>
+                </>
+              )}
+
+              {/* 3. Anthropic Claude: Extended Thinking Switch + Token Budget */}
+              {reasoningSpec.uiStyle === 'anthropic_thinking' && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                      Extended Thinking
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={activeReasoning !== 'off'}
+                      onClick={() =>
+                        onReasoningChange(activeReasoning === 'off' ? 'medium' : 'off')
+                      }
+                      className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer ${
+                        activeReasoning !== 'off'
+                          ? 'bg-blue-600'
+                          : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                          activeReasoning !== 'off' ? 'translate-x-4.5' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {activeReasoning !== 'off' && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] text-slate-400 dark:text-slate-500">
+                        {language === 'ru' ? 'Бюджет мышления' : 'Thinking budget'}
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {reasoningSpec.options
+                          .filter((o) => o.id !== 'off')
+                          .map((opt) => {
+                            const active = opt.id === activeReasoning;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => onReasoningChange(opt.id)}
+                                className={`px-1 py-1.5 rounded-md text-[10px] font-mono tabular-nums font-medium transition-colors cursor-pointer text-center ${
+                                  active
+                                    ? 'bg-blue-600 text-white'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-700'
+                                }`}
+                              >
+                                {language === 'en' ? opt.shortEn : opt.shortRu}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
+
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug pt-0.5 border-t border-slate-100 dark:border-slate-800">
+                    {language === 'en'
+                      ? currentReasoningMeta.descEn
+                      : currentReasoningMeta.descRu}
+                  </p>
+                </>
+              )}
+
+              {/* 4. xAI Grok: 3-Segment Think Level */}
+              {reasoningSpec.uiStyle === 'xai_levels' && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                      {language === 'en' ? reasoningSpec.titleEn : reasoningSpec.titleRu}
+                    </span>
+                    <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                      {language === 'en'
+                        ? currentReasoningMeta.labelEn
+                        : currentReasoningMeta.labelRu}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1">
+                    {reasoningSpec.options.map((opt) => {
+                      const active = opt.id === activeReasoning;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onReasoningChange(opt.id)}
+                          className={`px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer text-center truncate ${
+                            active
+                              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          {language === 'en' ? opt.labelEn : opt.labelRu}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug pt-0.5 border-t border-slate-100 dark:border-slate-800">
+                    {language === 'en'
+                      ? currentReasoningMeta.descEn
+                      : currentReasoningMeta.descRu}
+                  </p>
+                </>
+              )}
+
+              {/* 5. DeepSeek / Qwen / Generic Thinking Toggle */}
+              {(reasoningSpec.uiStyle === 'deepseek_toggle' ||
+                reasoningSpec.uiStyle === 'qwen_toggle' ||
+                reasoningSpec.uiStyle === 'generic_toggle') && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                      {language === 'en' ? reasoningSpec.titleEn : reasoningSpec.titleRu}
+                    </span>
+                    {reasoningSpec.options.length > 1 ? (
                       <button
-                        key={level.id}
                         type="button"
-                        onClick={() => onReasoningChange(level.id)}
-                        className={`px-1 py-1 rounded-md text-[10px] font-medium transition-colors cursor-pointer text-center truncate ${
-                          active
-                            ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                            : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        role="switch"
+                        aria-checked={activeReasoning !== 'off'}
+                        onClick={() =>
+                          onReasoningChange(activeReasoning === 'off' ? 'high' : 'off')
+                        }
+                        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer ${
+                          activeReasoning !== 'off'
+                            ? 'bg-blue-600'
+                            : 'bg-slate-300 dark:bg-slate-700'
                         }`}
                       >
-                        {language === 'en' ? level.shortEn : level.shortRu}
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                            activeReasoning !== 'off' ? 'translate-x-4.5' : 'translate-x-1'
+                          }`}
+                        />
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                        {language === 'ru' ? 'Всегда вкл.' : 'Always on'}
+                      </span>
+                    )}
+                  </div>
 
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug pt-0.5 border-t border-slate-100 dark:border-slate-800">
-                {language === 'en'
-                  ? currentReasoningMeta.descEn
-                  : currentReasoningMeta.descRu}
-              </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug pt-0.5 border-t border-slate-100 dark:border-slate-800">
+                    {language === 'en'
+                      ? currentReasoningMeta.descEn
+                      : currentReasoningMeta.descRu}
+                  </p>
+                </>
+              )}
             </div>
           )}
 
@@ -787,7 +1198,7 @@ export function CenterChatPane({
             className="w-full bg-transparent text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 outline-none resize-none leading-relaxed"
           />
 
-          {/* Codex-style compact composer toolbar */}
+          {/* Compact composer toolbar */}
           <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-800/80 mt-1">
             <div ref={triggersRef} className="flex items-center gap-0.5 min-w-0 flex-1 flex-wrap">
               <button
@@ -813,30 +1224,106 @@ export function CenterChatPane({
                 <ChevronDown className="w-3 h-3 shrink-0 opacity-60" />
               </button>
 
-              <button
-                type="button"
-                data-testid="chat-reasoning-selector"
-                aria-expanded={openMenu === 'reasoning'}
-                onClick={() =>
-                  setOpenMenu((cur) => (cur === 'reasoning' ? null : 'reasoning'))
-                }
-                title={
-                  language === 'ru'
-                    ? 'Глубина рассуждений (ползунок)'
-                    : 'Reasoning effort slider'
-                }
-                className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer min-w-0 ${
-                  openMenu === 'reasoning'
-                    ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
-              >
-                <ReasoningSignalBars effort={reasoningEffort} />
-                <span className="truncate">
-                  {getReasoningLabel(reasoningEffort, language)}
-                </span>
-                <ChevronDown className="w-3 h-3 shrink-0 opacity-60" />
-              </button>
+              {reasoningSpec.supported && (
+                <button
+                  type="button"
+                  data-testid="chat-reasoning-selector"
+                  aria-expanded={openMenu === 'reasoning'}
+                  onClick={() =>
+                    setOpenMenu((cur) => (cur === 'reasoning' ? null : 'reasoning'))
+                  }
+                  title={
+                    language === 'en' ? reasoningSpec.titleEn : reasoningSpec.titleRu
+                  }
+                  className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer min-w-0 ${
+                    openMenu === 'reasoning'
+                      ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {reasoningSpec.uiStyle === 'openai_codex' ? (
+                    <>
+                      <ReasoningSignalBars effort={activeReasoning} />
+                      <span className="truncate">
+                        {getReasoningLabel(
+                          activeReasoning,
+                          language,
+                          selectedModel,
+                          apiBaseUrl,
+                        )}
+                      </span>
+                    </>
+                  ) : reasoningSpec.uiStyle === 'google_thinking' ? (
+                    <>
+                      <BrainCircuit
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          activeReasoning === 'off'
+                            ? 'text-slate-400'
+                            : 'text-blue-600 dark:text-blue-400'
+                        }`}
+                      />
+                      <span className="truncate">
+                        {language === 'en'
+                          ? currentReasoningMeta.labelEn
+                          : currentReasoningMeta.labelRu}
+                      </span>
+                    </>
+                  ) : reasoningSpec.uiStyle === 'anthropic_thinking' ? (
+                    <>
+                      <BrainCircuit
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          activeReasoning === 'off'
+                            ? 'text-slate-400'
+                            : 'text-orange-500 dark:text-orange-400'
+                        }`}
+                      />
+                      <span className="truncate">
+                        {activeReasoning === 'off'
+                          ? language === 'ru'
+                            ? 'Thinking: Выкл.'
+                            : 'Thinking: Off'
+                          : `Thinking: ${
+                              language === 'en'
+                                ? currentReasoningMeta.shortEn
+                                : currentReasoningMeta.shortRu
+                            }`}
+                      </span>
+                    </>
+                  ) : reasoningSpec.uiStyle === 'xai_levels' ? (
+                    <>
+                      <SlidersHorizontal
+                        className={`w-3 h-3 shrink-0 ${
+                          activeReasoning === 'off'
+                            ? 'text-slate-400'
+                            : 'text-blue-600 dark:text-blue-400'
+                        }`}
+                      />
+                      <span className="truncate">
+                        Think:{' '}
+                        {language === 'en'
+                          ? currentReasoningMeta.shortEn
+                          : currentReasoningMeta.shortRu}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <BrainCircuit
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          activeReasoning === 'off'
+                            ? 'text-slate-400'
+                            : 'text-blue-600 dark:text-blue-400'
+                        }`}
+                      />
+                      <span className="truncate">
+                        {language === 'en'
+                          ? currentReasoningMeta.labelEn
+                          : currentReasoningMeta.labelRu}
+                      </span>
+                    </>
+                  )}
+                  <ChevronDown className="w-3 h-3 shrink-0 opacity-60" />
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-1 shrink-0">

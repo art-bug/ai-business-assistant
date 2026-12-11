@@ -2,7 +2,9 @@ import crypto from 'node:crypto';
 import type {
   ChatCompletion,
   ChatCompletionCreateParamsNonStreaming,
+  ChatCompletionCreateParamsStreaming,
   ChatCompletionMessageParam,
+  ChatCompletionMessageToolCall,
   ChatCompletionTool,
 } from 'openai/resources/chat/completions';
 import type {
@@ -21,7 +23,13 @@ import type {
   TelegramMessageItem,
   WorkspaceArtifact,
 } from '../src/types.ts';
-import { getReasoningLabel, isReasoningEffort } from '../src/models.ts';
+import {
+  getModelReasoningSpec,
+  getReasoningLabel,
+  isReasoningEffort,
+  normalizeReasoningForModel,
+  resolveGatewayModelId,
+} from '../src/models.ts';
 import {
   createGoogleCalendarEventApi,
   createOpenAiClient,
@@ -496,19 +504,6 @@ function buildWeekDatesHint(): string {
   return lines.join(', ');
 }
 
-function resolveGatewayModelId(requested: string, availableModels?: string[]): string {
-  const clean = requested.trim();
-  if (!availableModels || availableModels.length === 0) return clean;
-  if (availableModels.includes(clean)) return clean;
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const target = norm(clean);
-  const found =
-    availableModels.find((m) => norm(m) === target) ||
-    availableModels.find((m) => m.toLowerCase().endsWith(`/${clean.toLowerCase()}`)) ||
-    availableModels.find((m) => norm(m).endsWith(target));
-  return found || clean;
-}
-
 function sanitizeToolSchema(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { type: 'object', properties: {} };
@@ -567,6 +562,12 @@ function sanitizeTurnHistory(
   return sliced;
 }
 
+export type AgentStreamEvent =
+  | { type: 'status'; text: string }
+  | { type: 'step'; step: ReasoningStep }
+  | { type: 'delta'; delta: string }
+  | { type: 'replace'; content: string };
+
 export async function runAgentTurn(params: {
   chat: ChatSession;
   userText: string;
@@ -575,6 +576,7 @@ export async function runAgentTurn(params: {
   reasoningEffort?: ReasoningEffort;
   selectedTelegramChatId?: number;
   excludeMessageId?: string;
+  onStreamEvent?: (event: AgentStreamEvent) => void;
 }): Promise<{
   assistantMessage: ChatMessage;
   updatedTitle?: string;
@@ -582,13 +584,24 @@ export async function runAgentTurn(params: {
 }> {
   const apiKey = store.getOpenAiKey();
   const db = store.getDb();
+  const activeBaseUrl = store.getOpenAiBaseUrl();
   const requestedModel = (params.model || db.settings.openaiModel || 'gpt-6-luna').trim();
   let model = resolveGatewayModelId(requestedModel, db.settings.openaiAvailableModels);
-  const reasoningEffort: ReasoningEffort = isReasoningEffort(params.reasoningEffort)
+  const reasoningSpec = getModelReasoningSpec(model, activeBaseUrl);
+  const savedModelReasoning = db.settings.reasoningByModel?.[model];
+  const rawReasoning: ReasoningEffort = isReasoningEffort(params.reasoningEffort)
     ? params.reasoningEffort
-    : isReasoningEffort(db.settings.reasoningEffort)
-      ? db.settings.reasoningEffort
-      : 'medium';
+    : isReasoningEffort(savedModelReasoning)
+      ? savedModelReasoning
+      : reasoningSpec.defaultEffort;
+  const effectiveReasoning = normalizeReasoningForModel(rawReasoning, model, activeBaseUrl);
+  const shouldSendReasoning = reasoningSpec.supported && effectiveReasoning !== 'off';
+  const wireReasoningEffort: 'low' | 'medium' | 'high' | 'xhigh' =
+    effectiveReasoning === 'off'
+      ? 'low'
+      : effectiveReasoning === 'xhigh' && reasoningSpec.provider !== 'openai'
+        ? 'high'
+        : effectiveReasoning;
   const started = Date.now();
 
   if (!apiKey) {
@@ -621,9 +634,10 @@ export async function runAgentTurn(params: {
         costUsd: 0,
         costRub: 0,
         model,
-        reasoningEffort,
+        reasoningEffort: shouldSendReasoning ? effectiveReasoning : undefined,
       },
     };
+    params.onStreamEvent?.({ type: 'replace', content: noKeyMsg.content });
     return { assistantMessage: noKeyMsg, mutatedState: false };
   }
 
@@ -739,6 +753,10 @@ export async function runAgentTurn(params: {
       ? `Внешний MCP-инструмент (${mcpEntry.rawName})`
       : TOOL_LABELS_RU[fnName] || fnName;
     if (!toolsCalledRu.includes(labelRu)) toolsCalledRu.push(labelRu);
+    params.onStreamEvent?.({
+      type: 'status',
+      text: params.language === 'en' ? `Running: ${labelRu}` : `Выполняю: ${labelRu}`,
+    });
 
     const tStart = Date.now();
     let toolResult: unknown;
@@ -1069,14 +1087,16 @@ export async function runAgentTurn(params: {
     }
 
     const tDur = Date.now() - tStart;
-    reasoningSteps.push({
+    const step: ReasoningStep = {
       id: `rs-${crypto.randomUUID().slice(0, 6)}`,
       stepTitle: labelRu,
       toolNameRu: labelRu,
       thought: `Выполняю «${labelRu}» для обработки запроса пользователя.`,
       outcome: summarizeToolOutcomeRu(fnName, toolResult),
       durationMs: tDur,
-    });
+    };
+    reasoningSteps.push(step);
+    params.onStreamEvent?.({ type: 'step', step });
 
     return { toolResult, labelRu };
   };
@@ -1307,9 +1327,9 @@ export async function runAgentTurn(params: {
             payload.tool_choice = 'auto';
           }
         }
-        if (opts.withReasoning) {
+        if (opts.withReasoning && shouldSendReasoning) {
           payload.reasoning = {
-            effort: reasoningEffort === 'xhigh' ? 'high' : reasoningEffort,
+            effort: wireReasoningEffort === 'xhigh' ? 'high' : wireReasoningEffort,
           };
         }
         if (opts.withMaxTokens) {
@@ -1322,7 +1342,7 @@ export async function runAgentTurn(params: {
 
       try {
         resp = await callResponses({
-          withReasoning: !omitStrictAndToolChoice,
+          withReasoning: shouldSendReasoning && !omitStrictAndToolChoice,
           withMaxTokens: !omitStrictAndToolChoice,
           withToolChoice: !omitStrictAndToolChoice,
           toolsOverride: currentTools,
@@ -1404,6 +1424,9 @@ export async function runAgentTurn(params: {
 
       if (fnCalls.length === 0) {
         finalReplyText = (resp.output_text || '').trim();
+        if (finalReplyText) {
+          params.onStreamEvent?.({ type: 'replace', content: finalReplyText });
+        }
         break;
       }
 
@@ -1504,9 +1527,10 @@ export async function runAgentTurn(params: {
   };
 
   let usedResponsesFallback = false;
-  let allowReasoningParam = true;
+  let allowReasoningParam = shouldSendReasoning;
   let omitToolChoiceInChat = false;
   let chatToolMode: 'full' | 'compact' = 'full';
+  let allowStreamOptions = true;
   const compactChatTools: ChatCompletionTool[] = buildCompactTools().map((ct) => {
     const paramsCopy = { ...(ct.parameters as Record<string, unknown>) };
     delete paramsCopy.additionalProperties;
@@ -1520,36 +1544,184 @@ export async function runAgentTurn(params: {
     };
   });
 
-  const maxIterations = 6;
-  for (let iter = 0; iter < maxIterations; iter++) {
-    let resp: ChatCompletion;
-    const toolsForChat = chatToolMode === 'compact' ? compactChatTools : activeTools;
-    try {
+  const runChatCompletionTurn = async (opts: {
+    tools: ChatCompletionTool[];
+    includeToolChoice: boolean;
+    includeReasoning: boolean;
+  }): Promise<{
+    content: string;
+    toolCalls: ChatCompletionMessageToolCall[];
+    promptTokens: number;
+    completionTokens: number;
+    streamedAnyDelta: boolean;
+  }> => {
+    if (!params.onStreamEvent) {
       const chatPayload: ChatCompletionCreateParamsNonStreaming & {
-        reasoning_effort?: ReasoningEffort;
+        reasoning_effort?: 'low' | 'medium' | 'high' | 'xhigh';
       } = {
         model,
         messages: openAiMessages,
-        tools: toolsForChat,
+        tools: opts.tools,
       };
-      if (!omitToolChoiceInChat) {
+      if (opts.includeToolChoice) {
         chatPayload.tool_choice = 'auto';
       }
-      if (allowReasoningParam) {
-        chatPayload.reasoning_effort = reasoningEffort;
+      if (opts.includeReasoning && shouldSendReasoning) {
+        chatPayload.reasoning_effort = wireReasoningEffort;
       }
-      resp = await client.chat.completions.create(chatPayload);
+      const resp: ChatCompletion = await client.chat.completions.create(chatPayload);
+      const msg = resp.choices[0]?.message;
+      return {
+        content: msg?.content || '',
+        toolCalls: msg?.tool_calls || [],
+        promptTokens: resp.usage?.prompt_tokens ?? 0,
+        completionTokens: resp.usage?.completion_tokens ?? 0,
+        streamedAnyDelta: false,
+      };
+    }
+
+    const buildStreamPayload = (
+      withStreamOptions: boolean,
+    ): ChatCompletionCreateParamsStreaming & {
+      reasoning_effort?: 'low' | 'medium' | 'high' | 'xhigh';
+    } => {
+      const payload: ChatCompletionCreateParamsStreaming & {
+        reasoning_effort?: 'low' | 'medium' | 'high' | 'xhigh';
+      } = {
+        model,
+        messages: openAiMessages,
+        tools: opts.tools,
+        stream: true,
+      };
+      if (withStreamOptions) {
+        payload.stream_options = { include_usage: true };
+      }
+      if (opts.includeToolChoice) {
+        payload.tool_choice = 'auto';
+      }
+      if (opts.includeReasoning && shouldSendReasoning) {
+        payload.reasoning_effort = wireReasoningEffort;
+      }
+      return payload;
+    };
+
+    let stream: Awaited<ReturnType<typeof client.chat.completions.create>>;
+    try {
+      stream = await client.chat.completions.create(buildStreamPayload(allowStreamOptions));
+    } catch (firstStreamErr) {
+      const firstStatus = (firstStreamErr as { status?: number })?.status;
+      if (allowStreamOptions && (firstStatus === 400 || firstStatus === 422)) {
+        allowStreamOptions = false;
+        stream = await client.chat.completions.create(buildStreamPayload(false));
+      } else {
+        throw firstStreamErr;
+      }
+    }
+
+    let content = '';
+    let streamedAnyDelta = false;
+    let promptTokens = 0;
+    let completionTokens = 0;
+    const toolMap = new Map<
+      number,
+      { id: string; name: string; arguments: string }
+    >();
+
+    for await (const chunk of stream as AsyncIterable<{
+      choices?: Array<{
+        delta?: {
+          content?: string | null;
+          tool_calls?: Array<{
+            index?: number;
+            id?: string;
+            function?: { name?: string; arguments?: string };
+          }>;
+        };
+      }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+    }>) {
+      if (chunk.usage) {
+        if (typeof chunk.usage.prompt_tokens === 'number') {
+          promptTokens = chunk.usage.prompt_tokens;
+        }
+        if (typeof chunk.usage.completion_tokens === 'number') {
+          completionTokens = chunk.usage.completion_tokens;
+        }
+      }
+      const delta = chunk.choices?.[0]?.delta;
+      if (!delta) continue;
+
+      if (typeof delta.content === 'string' && delta.content.length > 0) {
+        content += delta.content;
+        streamedAnyDelta = true;
+        params.onStreamEvent({ type: 'delta', delta: delta.content });
+      }
+
+      if (Array.isArray(delta.tool_calls)) {
+        for (const tcDelta of delta.tool_calls) {
+          const idx = typeof tcDelta.index === 'number' ? tcDelta.index : 0;
+          const existing = toolMap.get(idx) || {
+            id: tcDelta.id || `call_${crypto.randomUUID().slice(0, 8)}`,
+            name: '',
+            arguments: '',
+          };
+          if (tcDelta.id) existing.id = tcDelta.id;
+          if (tcDelta.function?.name) existing.name += tcDelta.function.name;
+          if (tcDelta.function?.arguments) {
+            existing.arguments += tcDelta.function.arguments;
+          }
+          toolMap.set(idx, existing);
+        }
+      }
+    }
+
+    const toolCalls: ChatCompletionMessageToolCall[] = Array.from(toolMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .filter(([, tc]) => Boolean(tc.name))
+      .map(([, tc]) => ({
+        id: tc.id,
+        type: 'function' as const,
+        function: {
+          name: tc.name,
+          arguments: tc.arguments || '{}',
+        },
+      }));
+
+    return {
+      content,
+      toolCalls,
+      promptTokens,
+      completionTokens,
+      streamedAnyDelta,
+    };
+  };
+
+  const maxIterations = 6;
+  for (let iter = 0; iter < maxIterations; iter++) {
+    let turnResult: {
+      content: string;
+      toolCalls: ChatCompletionMessageToolCall[];
+      promptTokens: number;
+      completionTokens: number;
+      streamedAnyDelta: boolean;
+    };
+    const toolsForChat = chatToolMode === 'compact' ? compactChatTools : activeTools;
+    try {
+      turnResult = await runChatCompletionTurn({
+        tools: toolsForChat,
+        includeToolChoice: !omitToolChoiceInChat,
+        includeReasoning: allowReasoningParam,
+      });
     } catch (chatErr) {
       const status = (chatErr as { status?: number })?.status;
       if (iter === 0 && (status === 400 || status === 404)) {
         await ensureGatewayModelResolved();
         allowReasoningParam = false;
         try {
-          resp = await client.chat.completions.create({
-            model,
-            messages: openAiMessages,
+          turnResult = await runChatCompletionTurn({
             tools: toolsForChat,
-            tool_choice: 'auto',
+            includeToolChoice: true,
+            includeReasoning: false,
           });
         } catch (retryErr) {
           const retryStatus = (retryErr as { status?: number })?.status;
@@ -1557,10 +1729,10 @@ export async function runAgentTurn(params: {
             chatToolMode = 'compact';
             omitToolChoiceInChat = true;
             try {
-              resp = await client.chat.completions.create({
-                model,
-                messages: openAiMessages,
+              turnResult = await runChatCompletionTurn({
                 tools: compactChatTools,
+                includeToolChoice: false,
+                includeReasoning: false,
               });
             } catch (compactErr) {
               const compactStatus = (compactErr as { status?: number })?.status;
@@ -1580,21 +1752,20 @@ export async function runAgentTurn(params: {
       }
     }
 
-    totalPromptTokens += resp.usage?.prompt_tokens ?? 0;
-    totalCompletionTokens += resp.usage?.completion_tokens ?? 0;
+    totalPromptTokens += turnResult.promptTokens;
+    totalCompletionTokens += turnResult.completionTokens;
 
-    const choice = resp.choices[0];
-    const msg = choice?.message;
-    if (!msg) break;
-
-    if (msg.tool_calls && msg.tool_calls.length > 0) {
+    if (turnResult.toolCalls.length > 0) {
+      if (turnResult.streamedAnyDelta) {
+        params.onStreamEvent?.({ type: 'replace', content: '' });
+      }
       openAiMessages.push({
         role: 'assistant',
-        content: msg.content || '',
-        tool_calls: msg.tool_calls,
+        content: turnResult.content || '',
+        tool_calls: turnResult.toolCalls,
       });
 
-      for (const tc of msg.tool_calls) {
+      for (const tc of turnResult.toolCalls) {
         if (tc.type !== 'function') continue;
         let args: Record<string, unknown> = {};
         try {
@@ -1676,7 +1847,7 @@ export async function runAgentTurn(params: {
       continue;
     }
 
-    finalReplyText = (msg.content || '').trim();
+    finalReplyText = turnResult.content.trim();
     break;
   }
 
@@ -1763,7 +1934,7 @@ export async function runAgentTurn(params: {
       costUsd,
       costRub,
       model,
-      reasoningEffort,
+      reasoningEffort: shouldSendReasoning ? effectiveReasoning : undefined,
     },
   };
 
@@ -1782,11 +1953,15 @@ export async function runAgentTurn(params: {
       ? moduleMap[params.chat.toolId] || 'chat'
       : 'chat';
 
+  const reasoningPrefix = reasoningSpec.supported
+    ? `Ризонинг (${reasoningSpec.titleRu}): ${getReasoningLabel(effectiveReasoning, 'ru', model, activeBaseUrl)}. `
+    : '';
+
   store.addLog({
     module: logModule,
     actionType: `Диалог (${params.chat.title})`,
     decisionSummary: finalReplyText.slice(0, 140),
-    reasoningSummary: `Ризонинг: ${getReasoningLabel(reasoningEffort, 'ru')}. ${reasoningSteps.map((s) => `${s.stepTitle}: ${s.outcome || s.thought}`).join(' | ')}`,
+    reasoningSummary: `${reasoningPrefix}${reasoningSteps.map((s) => `${s.stepTitle}: ${s.outcome || s.thought}`).join(' | ')}`,
     toolsCalledRu: toolsCalledRu.length > 0 ? toolsCalledRu : ['Прямой ответ ассистента'],
     status: 'success',
     model,

@@ -12,7 +12,12 @@ import {
 } from 'lucide-react';
 import { Fragment, useMemo, useState } from 'react';
 import { formatRub, formatSec } from '../i18n';
-import { DIALOG_MODELS, getDialogModelLabel } from '../models';
+import {
+  DIALOG_MODELS,
+  getDialogModelLabel,
+  isChatCapableModelId,
+  matchDefaultModelId,
+} from '../models';
 import type { DecisionCostLogEntry, Language } from '../types';
 
 interface AdminLogsViewProps {
@@ -79,24 +84,21 @@ const NUMERIC_SORT_FIELDS: ReadonlySet<SortField> = new Set([
   'costRub',
 ]);
 
-const NON_DIALOG_MODEL_PATTERN =
-  /(embedding|whisper|transcribe|tts|speech|dall-e|image|moderation|realtime|sora|audio|nemotron|gpt-4o)/i;
+const EXCLUDED_LOG_MODEL_PATTERN = /(gpt-4o|nemotron)/i;
 
 function normalizeModelId(rawModel?: string): string | null {
   const raw = (rawModel || '').trim();
   if (!raw) return null;
-  if (NON_DIALOG_MODEL_PATTERN.test(raw)) return null;
-  const stripped = raw.includes('/') ? raw.slice(raw.lastIndexOf('/') + 1).trim() : raw;
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const target = norm(stripped);
-  const dialogMatch = DIALOG_MODELS.find((m) => norm(m.id) === target);
-  return dialogMatch ? dialogMatch.id : null;
+  if (EXCLUDED_LOG_MODEL_PATTERN.test(raw)) return null;
+  if (!isChatCapableModelId(raw)) return null;
+  const canonical = matchDefaultModelId(raw);
+  if (canonical) return canonical;
+  return raw;
 }
 
 function formatModelLabel(canonicalId: string | null, language: Language): string {
   if (!canonicalId) return '—';
-  const dialogMatch = DIALOG_MODELS.find((m) => m.id === canonicalId);
-  return dialogMatch ? getDialogModelLabel(dialogMatch.id, language) : '—';
+  return getDialogModelLabel(canonicalId, language) || canonicalId;
 }
 
 function toLocalDateKey(isoTimestamp: string): string {
@@ -132,11 +134,18 @@ export function AdminLogsView({
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const modelOptions = useMemo(() => {
-    return DIALOG_MODELS.map((dm) => ({
-      id: dm.id,
-      label: getDialogModelLabel(dm.id, language),
-    }));
-  }, [language]);
+    const map = new Map<string, string>();
+    for (const dm of DIALOG_MODELS) {
+      map.set(dm.id, getDialogModelLabel(dm.id, language));
+    }
+    for (const entry of logs) {
+      const normalized = normalizeModelId(entry.model);
+      if (normalized && !map.has(normalized)) {
+        map.set(normalized, formatModelLabel(normalized, language));
+      }
+    }
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, [logs, language]);
 
   const uniqueEvents = useMemo(() => {
     const set = new Set<string>();
