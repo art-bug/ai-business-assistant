@@ -350,7 +350,9 @@ export default function App() {
     const res = await fetch('/api/chats', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
+      body: JSON.stringify({
+        title: language === 'ru' ? 'Новый чат' : 'New chat',
+      }),
     });
     const data = (await res.json()) as { chat: ChatSession };
     setChats((prev) => [data.chat, ...prev]);
@@ -764,7 +766,11 @@ export default function App() {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 gap-2 text-sm">
         <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-        <span>Загрузка рабочего пространства...</span>
+        <span>
+          {language === 'ru'
+            ? 'Загрузка рабочего пространства...'
+            : 'Loading workspace...'}
+        </span>
       </div>
     );
   }

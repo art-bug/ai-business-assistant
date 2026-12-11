@@ -20,10 +20,12 @@ interface SampleFileEntry {
   downloadUrl: string;
 }
 
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} Б`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+function formatFileSize(bytes: number, language: Language): string {
+  if (bytes < 1024) return `${bytes} ${language === 'ru' ? 'Б' : 'B'}`;
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} ${language === 'ru' ? 'КБ' : 'KB'}`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} ${language === 'ru' ? 'МБ' : 'MB'}`;
 }
 
 interface MeetingsWorkspaceProps {
@@ -85,7 +87,12 @@ export function MeetingsWorkspace({
         error?: string;
       };
       if (!res.ok) {
-        throw new Error(data.error || 'Не удалось расшифровать тестовое аудио');
+        throw new Error(
+          data.error ||
+            (language === 'ru'
+              ? 'Не удалось расшифровать тестовое аудио'
+              : 'Failed to transcribe sample audio'),
+        );
       }
       const created = data.meetings || [];
       const nextList = data.allMeetings || [...created, ...meetings];
@@ -128,7 +135,11 @@ export function MeetingsWorkspace({
       };
       if (!res.ok && (!data.meetings || data.meetings.length === 0)) {
         throw new Error(
-          data.errors?.join('; ') || data.error || 'Не удалось обработать файлы совещания',
+          data.errors?.join('; ') ||
+            data.error ||
+            (language === 'ru'
+              ? 'Не удалось обработать файлы совещания'
+              : 'Failed to process meeting files'),
         );
       }
       if (data.errors && data.errors.length > 0) {
@@ -176,7 +187,7 @@ export function MeetingsWorkspace({
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100">
-              {language === 'ru' ? 'Совещания и расшифровки' : 'Meetings & Transcripts'}
+              {language === 'ru' ? 'Совещания и расшифровки' : 'Meetings & transcripts'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {language === 'ru'
@@ -198,10 +209,12 @@ export function MeetingsWorkspace({
             )}
             <span>
               {uploading
-                ? 'Обработка...'
+                ? language === 'ru'
+                  ? 'Обработка...'
+                  : 'Processing...'
                 : language === 'ru'
                   ? 'Загрузить совещание'
-                  : 'Upload Meeting'}
+                  : 'Upload meeting'}
             </span>
           </button>
 
@@ -235,7 +248,9 @@ export function MeetingsWorkspace({
         >
           <p className="text-xs text-slate-600 dark:text-slate-300">
             {uploading
-              ? 'Идет транскрибация аудио/видео на сервере и поиск дублей задач...'
+              ? language === 'ru'
+                ? 'Идет транскрибация аудио/видео на сервере и поиск дублей задач...'
+                : 'Transcribing audio/video on server and checking for duplicate tasks...'
               : language === 'ru'
                 ? 'Перетащите сюда один или несколько файлов (аудио, видео или готовый транскрипт .txt / .md / .srt)'
                 : 'Drag and drop one or multiple audio, video, or transcript files here'}
@@ -250,7 +265,7 @@ export function MeetingsWorkspace({
                 <span>
                   {language === 'ru'
                     ? `Тестовые аудиосовещания (${sampleMeetings.length})`
-                    : `Sample Audio Meetings (${sampleMeetings.length})`}
+                    : `Sample audio meetings (${sampleMeetings.length})`}
                 </span>
               </div>
               <button
@@ -283,7 +298,7 @@ export function MeetingsWorkspace({
                           {sample.name}
                         </span>
                         <span className="text-[11px] text-slate-400 font-mono shrink-0">
-                          {formatFileSize(sample.sizeBytes)}
+                          {formatFileSize(sample.sizeBytes, language)}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -338,7 +353,7 @@ export function MeetingsWorkspace({
         <div className="w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 overflow-y-auto p-3 space-y-1.5">
           {meetings.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-400">
-              Список совещаний пуст
+              {language === 'ru' ? 'Список совещаний пуст' : 'No meetings yet'}
             </div>
           ) : (
             meetings.map((mtg) => {
@@ -379,10 +394,13 @@ export function MeetingsWorkspace({
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-1.5 font-mono">
                     <span>
-                      {new Date(mtg.startedAt).toLocaleDateString('ru-RU', {
-                        day: '2-digit',
-                        month: '2-digit',
-                      })}
+                      {new Date(mtg.startedAt).toLocaleDateString(
+                        language === 'ru' ? 'ru-RU' : 'en-US',
+                        {
+                          day: '2-digit',
+                          month: '2-digit',
+                        },
+                      )}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>{mtg.durationLabel}</span>
@@ -404,27 +422,33 @@ export function MeetingsWorkspace({
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-1">
                   <span className="inline-flex items-center gap-1 font-mono">
                     <CalendarClock className="w-3.5 h-3.5 text-blue-600" />
-                    {new Date(selectedMeeting.startedAt).toLocaleString('ru-RU', {
-                      day: '2-digit',
-                      month: '2-digit',
-                      year: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
+                    {new Date(selectedMeeting.startedAt).toLocaleString(
+                      language === 'ru' ? 'ru-RU' : 'en-US',
+                      {
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      },
+                    )}
                   </span>
                   <span aria-hidden="true">·</span>
                   <span>{selectedMeeting.durationLabel}</span>
                   <span aria-hidden="true">·</span>
                   <span>{selectedMeeting.fileName}</span>
                   <span aria-hidden="true">·</span>
-                  <span className="font-mono">{selectedMeeting.chunkCount} RAG чанков</span>
+                  <span className="font-mono">
+                    {selectedMeeting.chunkCount}{' '}
+                    {language === 'ru' ? 'RAG чанков' : 'RAG chunks'}
+                  </span>
                 </div>
               </div>
 
               {/* Short Summary */}
               <div className="space-y-1.5">
                 <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Краткое содержание
+                  {language === 'ru' ? 'Краткое содержание' : 'Summary'}
                 </div>
                 <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
                   {selectedMeeting.summary}
@@ -435,7 +459,7 @@ export function MeetingsWorkspace({
               {selectedMeeting.keyDecisions.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    Ключевые договоренности
+                    {language === 'ru' ? 'Ключевые договоренности' : 'Key decisions'}
                   </div>
                   <ul className="space-y-1.5">
                     {selectedMeeting.keyDecisions.map((dec, i) => (
@@ -454,7 +478,7 @@ export function MeetingsWorkspace({
               {/* Full Transcript */}
               <div className="space-y-2">
                 <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Транскрибированный текст
+                  {language === 'ru' ? 'Транскрибированный текст' : 'Full transcript'}
                 </div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed font-sans">
                   {selectedMeeting.transcript}
@@ -463,7 +487,9 @@ export function MeetingsWorkspace({
             </>
           ) : (
             <div className="h-full flex items-center justify-center text-xs text-slate-400">
-              Выберите совещание слева или перетащите файл выше
+              {language === 'ru'
+                ? 'Выберите совещание слева или перетащите файл выше'
+                : 'Select a meeting on the left or drop a file above'}
             </div>
           )}
         </div>

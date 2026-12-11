@@ -91,10 +91,23 @@ function ReasoningSignalBars({ effort }: { effort: ReasoningEffort }) {
   );
 }
 
+const EN_SEED_WELCOME_MESSAGES: Record<string, string> = {
+  'msg-tool-tasks-1':
+    'This is the isolated Tasks chat. Once you connect your Todoist token in Settings, I can sync projects, create, and complete tasks. In the "Suggested tasks" tab, tasks extracted from uploaded meetings are already waiting — you can ask me to create or dismiss any of them by text or voice.',
+  'msg-tool-cal-1':
+    'This is the Calendar chat. Connect Google Calendar (Client ID, Client Secret, and Redirect URI) in Settings so I can view your live weekly schedule and help you plan meetings.',
+  'msg-tool-docs-1':
+    'This is the Documents chat. Starter documents are already indexed in the knowledge base. You can upload PDF, DOCX, TXT, public Google Docs/Sheets/Slides links, or ask me to create a new document right here.',
+  'msg-tool-telegram-1':
+    'This is the Telegram chat. Connect your bot in Settings and select a group on the right — I can search group history via the knowledge base, send messages to the selected group, detect action items, and propose Todoist tasks right inside Telegram with approval buttons.',
+};
+
 function AgentFormWidget({
+  language,
   form,
   onSubmit,
 }: {
+  language: Language;
   form: InteractiveFormSpec;
   onSubmit: (
     action: 'submit' | 'cancel',
@@ -124,7 +137,9 @@ function AgentFormWidget({
     return (
       <div className="mt-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 p-2.5 text-xs text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
         <Check className="w-3.5 h-3.5 shrink-0" />
-        <span>Подтверждено: {form.title}</span>
+        <span>
+          {language === 'ru' ? 'Подтверждено:' : 'Confirmed:'} {form.title}
+        </span>
       </div>
     );
   }
@@ -133,7 +148,9 @@ function AgentFormWidget({
     return (
       <div className="mt-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/60 p-2.5 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
         <X className="w-3.5 h-3.5 shrink-0" />
-        <span>Отменено: {form.title}</span>
+        <span>
+          {language === 'ru' ? 'Отменено:' : 'Cancelled:'} {form.title}
+        </span>
       </div>
     );
   }
@@ -405,7 +422,12 @@ export function CenterChatPane({
       });
       const data = (await res.json()) as { text?: string; error?: string };
       if (!res.ok) {
-        throw new Error(data.error || 'Ошибка расшифровки аудио');
+        throw new Error(
+          data.error ||
+            (language === 'ru'
+              ? 'Ошибка расшифровки аудио'
+              : 'Audio transcription error'),
+        );
       }
       const text = (data.text || '').trim();
       if (!text) {
@@ -569,7 +591,9 @@ export function CenterChatPane({
       <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 className="font-display font-semibold text-xs text-slate-900 dark:text-slate-100 truncate">
-            {chat?.title || 'Чат'}
+            {chat?.kind === 'tool' && chat.toolId
+              ? t.tools[chat.toolId]
+              : chat?.title || (language === 'ru' ? 'Чат' : 'Chat')}
           </h3>
         </div>
         <span className="text-[11px] text-slate-400 font-mono shrink-0">
@@ -608,7 +632,9 @@ export function CenterChatPane({
               >
                 {msg.content ? (
                   <div className="whitespace-pre-wrap break-words">
-                    {msg.content}
+                    {language === 'en' && EN_SEED_WELCOME_MESSAGES[msg.id]
+                      ? EN_SEED_WELCOME_MESSAGES[msg.id]
+                      : msg.content}
                     {isStreamingThis && (
                       <span
                         aria-hidden="true"
@@ -638,6 +664,7 @@ export function CenterChatPane({
                 {/* Interactive Agent Form */}
                 {!isUser && msg.form && (
                   <AgentFormWidget
+                    language={language}
                     form={msg.form}
                     onSubmit={(action, values) =>
                       onSubmitForm(msg.form!.formId, action, values)
@@ -687,7 +714,7 @@ export function CenterChatPane({
                             </div>
                             {step.toolNameRu && (
                               <div className="text-[10px] text-orange-600 dark:text-orange-400 font-medium">
-                                Инструмент: {step.toolNameRu}
+                                {language === 'ru' ? 'Инструмент:' : 'Tool:'} {step.toolNameRu}
                               </div>
                             )}
                             <div className="text-slate-600 dark:text-slate-400">
@@ -695,7 +722,7 @@ export function CenterChatPane({
                             </div>
                             {step.outcome && (
                               <div className="text-blue-600 dark:text-blue-400">
-                                Итог: {step.outcome}
+                                {language === 'ru' ? 'Итог:' : 'Outcome:'} {step.outcome}
                               </div>
                             )}
                           </div>
@@ -726,7 +753,10 @@ export function CenterChatPane({
                     )}
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums">
-                      {msg.metrics.totalTokens.toLocaleString('ru-RU')} {t.tokensUnit}
+                      {msg.metrics.totalTokens.toLocaleString(
+                        language === 'ru' ? 'ru-RU' : 'en-US',
+                      )}{' '}
+                      {t.tokensUnit}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums">
@@ -1335,7 +1365,10 @@ export function CenterChatPane({
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-medium transition-colors cursor-pointer"
                 >
                   <Square className="w-2.5 h-2.5 fill-current" />
-                  <span className="font-mono">{recordingSec}s</span>
+                  <span className="font-mono">
+                    {recordingSec}
+                    {t.secUnit}
+                  </span>
                 </button>
               ) : (
                 <button

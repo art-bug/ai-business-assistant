@@ -272,12 +272,16 @@ export function SettingsView({
         }
       } else if (event.data?.type === 'GOOGLE_OAUTH_ERROR') {
         setGoogleStatusOk(false);
-        setGoogleStatusText(String(event.data.message || 'Ошибка OAuth'));
+        setGoogleStatusText(
+          String(
+            event.data.message || (language === 'ru' ? 'Ошибка OAuth' : 'OAuth error'),
+          ),
+        );
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, []);
+  }, [language]);
 
   const handleCheckModelChange = async (nextModel: EchoCheckModelId) => {
     setOpenaiCheckModel(nextModel);
@@ -345,7 +349,12 @@ export function SettingsView({
       const data = (await res.json()) as { settings?: SettingsStatus; error?: string };
       if (!res.ok) {
         setOpenaiStatusOk(false);
-        setOpenaiStatusText(data.error || 'Ошибка сохранения настроек API');
+        setOpenaiStatusText(
+          data.error ||
+            (language === 'ru'
+              ? 'Ошибка сохранения настроек API'
+              : 'Failed to save API settings'),
+        );
         return;
       }
       if (data.settings) {
@@ -357,8 +366,12 @@ export function SettingsView({
       setMcpAuthToken('');
       setOpenaiStatusText(
         mcpServerUrl.trim()
-          ? 'Параметры подключения API и MCP-сервера сохранены на сервере'
-          : 'Параметры подключения API сохранены на сервере',
+          ? language === 'ru'
+            ? 'Параметры подключения API и MCP-сервера сохранены на сервере'
+            : 'API and MCP server settings saved on the server'
+          : language === 'ru'
+            ? 'Параметры подключения API сохранены на сервере'
+            : 'API connection settings saved on the server',
       );
       setOpenaiStatusOk(null);
       onLogRefresh();
@@ -438,13 +451,22 @@ export function SettingsView({
       const data = (await res.json()) as { settings?: SettingsStatus; error?: string };
       if (!res.ok) {
         setSttStatusOk(false);
-        setSttStatusText(data.error || 'Ошибка сохранения настроек речи');
+        setSttStatusText(
+          data.error ||
+            (language === 'ru'
+              ? 'Ошибка сохранения настроек речи'
+              : 'Failed to save speech settings'),
+        );
         return;
       }
       if (data.settings) onSettingsUpdated(data.settings);
       setSttToken('');
       setSttStatusOk(null);
-      setSttStatusText('Параметры распознавания речи сохранены на сервере');
+      setSttStatusText(
+        language === 'ru'
+          ? 'Параметры распознавания речи сохранены на сервере'
+          : 'Speech recognition settings saved on the server',
+      );
       onLogRefresh();
     } finally {
       setSttBusy(false);
@@ -504,7 +526,11 @@ export function SettingsView({
       const data = (await res.json()) as { settings: SettingsStatus };
       onSettingsUpdated(data.settings);
       setTodoistToken('');
-      setTodoistStatusText('Токен Todoist сохранён на сервере');
+      setTodoistStatusText(
+        language === 'ru'
+          ? 'Токен Todoist сохранён на сервере'
+          : 'Todoist token saved on the server',
+      );
       setTodoistStatusOk(null);
       onLogRefresh();
     } finally {
@@ -553,7 +579,11 @@ export function SettingsView({
       }
       setTelegramToken('');
       setTelegramStatusOk(null);
-      setTelegramStatusText('Настройки Telegram-бота сохранены на сервере');
+      setTelegramStatusText(
+        language === 'ru'
+          ? 'Настройки Telegram-бота сохранены на сервере'
+          : 'Telegram bot settings saved on the server',
+      );
       onLogRefresh();
     } finally {
       setTelegramBusy(false);
@@ -604,7 +634,11 @@ export function SettingsView({
       const data = (await res.json()) as { settings: SettingsStatus };
       onSettingsUpdated(data.settings);
       setGoogleClientSecret('');
-      setGoogleStatusText('Параметры Google Calendar сохранены');
+      setGoogleStatusText(
+        language === 'ru'
+          ? 'Параметры Google Calendar сохранены'
+          : 'Google Calendar settings saved',
+      );
       onLogRefresh();
     } finally {
       setGoogleBusy(false);
@@ -642,16 +676,29 @@ export function SettingsView({
       const authData = (await authRes.json()) as { url?: string; error?: string };
       if (!authRes.ok || !authData.url) {
         setGoogleStatusOk(false);
-        setGoogleStatusText(authData.error || 'Укажите Client ID и Redirect URI');
+        setGoogleStatusText(
+          authData.error ||
+            (language === 'ru'
+              ? 'Укажите Client ID и Redirect URI'
+              : 'Enter Client ID and Redirect URI'),
+        );
         return;
       }
 
       const popup = window.open(authData.url, 'google_oauth', 'width=540,height=680');
       if (!popup) {
         setGoogleStatusOk(false);
-        setGoogleStatusText('Браузер заблокировал всплывающее окно авторизации Google');
+        setGoogleStatusText(
+          language === 'ru'
+            ? 'Браузер заблокировал всплывающее окно авторизации Google'
+            : 'Browser blocked the Google authorization popup window',
+        );
       } else {
-        setGoogleStatusText('Завершите авторизацию в открывшемся окне Google...');
+        setGoogleStatusText(
+          language === 'ru'
+            ? 'Завершите авторизацию в открывшемся окне Google...'
+            : 'Complete authorization in the opened Google window...',
+        );
       }
     } finally {
       setGoogleBusy(false);
@@ -706,7 +753,7 @@ export function SettingsView({
             <div className="space-y-3 pb-5 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  Токен OpenAI / API
+                  {language === 'ru' ? 'Токен OpenAI / API' : 'OpenAI / API token'}
                 </label>
               </div>
 
@@ -717,8 +764,12 @@ export function SettingsView({
                   onChange={(e) => setOpenaiToken(e.target.value)}
                   placeholder={
                     settings.hasOpenaiKey
-                      ? '•••••••••••• (введите новый для замены)'
-                      : 'Введите API-токен...'
+                      ? language === 'ru'
+                        ? '•••••••••••• (введите новый для замены)'
+                        : '•••••••••••• (enter a new token to replace)'
+                      : language === 'ru'
+                        ? 'Введите API-токен...'
+                        : 'Enter API token...'
                   }
                   className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
                 />
@@ -728,7 +779,7 @@ export function SettingsView({
                   onClick={handleSaveOpenai}
                   className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
                 >
-                  Сохранить
+                  {language === 'ru' ? 'Сохранить' : 'Save'}
                 </button>
                 <button
                   type="button"
@@ -737,7 +788,7 @@ export function SettingsView({
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer shrink-0"
                 >
                   {openaiBusy && <Loader2 className="w-3 h-3 animate-spin" />}
-                  <span>Проверить</span>
+                  <span>{language === 'ru' ? 'Проверить' : 'Verify'}</span>
                 </button>
               </div>
 
@@ -853,7 +904,7 @@ export function SettingsView({
                         <option value="custom">
                           {language === 'ru'
                             ? 'Свой шлюз (Custom URL)'
-                            : 'Custom Gateway URL'}
+                            : 'Custom gateway URL'}
                         </option>
                       </select>
                     </div>
@@ -900,7 +951,7 @@ export function SettingsView({
                         <span>
                           {language === 'ru'
                             ? 'MCP-сервер и Bearer-токен'
-                            : 'MCP Server & Bearer Token'}
+                            : 'MCP server & Bearer token'}
                         </span>
                         <span className="inline-flex items-center gap-1.5 text-[11px] font-normal text-slate-400 shrink-0">
                           {mcpServerUrl.trim() && (
@@ -923,7 +974,7 @@ export function SettingsView({
                             >
                               {language === 'ru'
                                 ? 'MCP-сервер (URL, необязательно)'
-                                : 'MCP Server URL (optional)'}
+                                : 'MCP server URL (optional)'}
                             </label>
                             <input
                               id="mcp-server-url-input"
@@ -943,7 +994,7 @@ export function SettingsView({
                             >
                               {language === 'ru'
                                 ? 'Bearer-токен MCP (необязательно)'
-                                : 'MCP Bearer Token (optional)'}
+                                : 'MCP Bearer token (optional)'}
                             </label>
                             <input
                               id="mcp-bearer-token-input"
@@ -953,8 +1004,12 @@ export function SettingsView({
                               onChange={(e) => setMcpAuthToken(e.target.value)}
                               placeholder={
                                 settings.hasMcpAuthToken
-                                  ? '•••••••••••• (введите новый для замены)'
-                                  : 'Оставьте пустым, чтобы передавать основной API-токен'
+                                  ? language === 'ru'
+                                    ? '•••••••••••• (введите новый для замены)'
+                                    : '•••••••••••• (enter a new token to replace)'
+                                  : language === 'ru'
+                                    ? 'Оставьте пустым, чтобы передавать основной API-токен'
+                                    : 'Leave empty to reuse the main API token'
                               }
                               className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
                             />
@@ -967,11 +1022,23 @@ export function SettingsView({
               </div>
 
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Проверка отправляет эхо-запрос к модели{' '}
-                <span className="font-medium text-slate-700 dark:text-slate-300">
-                  {getDialogModelLabel(effectiveCheckModel, language)}
-                </span>
-                . При наличии MCP-сервера запрашивается список инструментов с Bearer-авторизацией.
+                {language === 'ru' ? (
+                  <>
+                    Проверка отправляет эхо-запрос к модели{' '}
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      {getDialogModelLabel(effectiveCheckModel, language)}
+                    </span>
+                    . При наличии MCP-сервера запрашивается список инструментов с Bearer-авторизацией.
+                  </>
+                ) : (
+                  <>
+                    Verification sends an echo request to{' '}
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      {getDialogModelLabel(effectiveCheckModel, language)}
+                    </span>
+                    . If an MCP server is configured, its tool list is fetched with Bearer auth.
+                  </>
+                )}
               </p>
 
               {openaiStatusText && (
@@ -999,7 +1066,7 @@ export function SettingsView({
             <div className="space-y-2.5 pb-5 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  Токен Todoist
+                  {language === 'ru' ? 'Токен Todoist' : 'Todoist token'}
                 </label>
               </div>
 
@@ -1010,8 +1077,12 @@ export function SettingsView({
                   onChange={(e) => setTodoistToken(e.target.value)}
                   placeholder={
                     settings.hasTodoistToken
-                      ? '•••••••••••• (введите новый для замены)'
-                      : 'Введите API token Todoist...'
+                      ? language === 'ru'
+                        ? '•••••••••••• (введите новый для замены)'
+                        : '•••••••••••• (enter a new token to replace)'
+                      : language === 'ru'
+                        ? 'Введите API token Todoist...'
+                        : 'Enter Todoist API token...'
                   }
                   className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
                 />
@@ -1021,7 +1092,7 @@ export function SettingsView({
                   onClick={handleSaveTodoist}
                   className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
                 >
-                  Сохранить
+                  {language === 'ru' ? 'Сохранить' : 'Save'}
                 </button>
                 <button
                   type="button"
@@ -1030,12 +1101,14 @@ export function SettingsView({
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer shrink-0"
                 >
                   {todoistBusy && <Loader2 className="w-3 h-3 animate-spin" />}
-                  <span>Проверить</span>
+                  <span>{language === 'ru' ? 'Проверить' : 'Verify'}</span>
                 </button>
               </div>
 
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Проверка запрашивает список всех проектов и задач через Todoist API v1.
+                {language === 'ru'
+                  ? 'Проверка запрашивает список всех проектов и задач через Todoist API v1.'
+                  : 'Verification fetches all projects and tasks via Todoist API v1.'}
               </p>
 
               {todoistStatusText && (
@@ -1063,7 +1136,7 @@ export function SettingsView({
             <div className="space-y-2.5 pb-5 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  {language === 'ru' ? 'Telegram-бот' : 'Telegram Bot'}
+                  {language === 'ru' ? 'Telegram-бот' : 'Telegram bot'}
                 </label>
                 {settings.telegramBotUsername && (
                   <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
@@ -1077,7 +1150,7 @@ export function SettingsView({
                   htmlFor="telegram-bot-name"
                   className="block text-[11px] text-slate-500 mb-1"
                 >
-                  {language === 'ru' ? 'Название бота' : 'Bot Name'}
+                  {language === 'ru' ? 'Название бота' : 'Bot name'}
                 </label>
                 <input
                   id="telegram-bot-name"
@@ -1099,7 +1172,7 @@ export function SettingsView({
                   htmlFor="telegram-bot-token"
                   className="block text-[11px] text-slate-500 mb-1"
                 >
-                  {language === 'ru' ? 'Токен Telegram-бота' : 'Telegram Bot Token'}
+                  {language === 'ru' ? 'Токен Telegram-бота' : 'Telegram bot token'}
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -1110,7 +1183,9 @@ export function SettingsView({
                     onChange={(e) => setTelegramToken(e.target.value)}
                     placeholder={
                       settings.hasTelegramToken
-                        ? '•••••••••••• (введите новый для замены)'
+                        ? language === 'ru'
+                          ? '•••••••••••• (введите новый для замены)'
+                          : '•••••••••••• (enter a new token to replace)'
                         : '123456789:ABCdef...'
                     }
                     className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
@@ -1122,7 +1197,7 @@ export function SettingsView({
                     onClick={handleSaveTelegram}
                     className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
                   >
-                    Сохранить
+                    {language === 'ru' ? 'Сохранить' : 'Save'}
                   </button>
                   <button
                     type="button"
@@ -1132,14 +1207,15 @@ export function SettingsView({
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer shrink-0"
                   >
                     {telegramBusy && <Loader2 className="w-3 h-3 animate-spin" />}
-                    <span>Проверить</span>
+                    <span>{language === 'ru' ? 'Проверить' : 'Verify'}</span>
                   </button>
                 </div>
               </div>
 
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                Чтобы бот видел всю переписку группы, отключите Group Privacy в @BotFather
-                (/setprivacy → Disable) и добавьте бота в группу.
+                {language === 'ru'
+                  ? 'Чтобы бот видел всю переписку группы, отключите Group Privacy в @BotFather (/setprivacy → Disable) и добавьте бота в группу.'
+                  : 'To let the bot read all group messages, disable Group Privacy in @BotFather (/setprivacy → Disable) and add the bot to the group.'}
               </p>
 
               {telegramStatusText && (
@@ -1195,7 +1271,9 @@ export function SettingsView({
                     onChange={(e) => setGoogleClientSecret(e.target.value)}
                     placeholder={
                       settings.hasGoogleClientSecret
-                        ? '•••••••••••• (введите новый для замены)'
+                        ? language === 'ru'
+                          ? '•••••••••••• (введите новый для замены)'
+                          : '•••••••••••• (enter a new secret to replace)'
                         : 'GOCSPX-...'
                     }
                     className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
@@ -1222,7 +1300,7 @@ export function SettingsView({
                   onClick={handleSaveGoogle}
                   className="px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
                 >
-                  Сохранить
+                  {language === 'ru' ? 'Сохранить' : 'Save'}
                 </button>
                 <button
                   type="button"
@@ -1231,7 +1309,7 @@ export function SettingsView({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
                 >
                   {googleBusy && <Loader2 className="w-3 h-3 animate-spin" />}
-                  <span>Проверить</span>
+                  <span>{language === 'ru' ? 'Проверить' : 'Verify'}</span>
                 </button>
               </div>
 
@@ -1264,7 +1342,7 @@ export function SettingsView({
               <h2 className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100">
                 {language === 'ru'
                   ? 'Параметры моделей и интеграций'
-                  : 'Model & Integration Parameters'}
+                  : 'Model & integration parameters'}
               </h2>
             </div>
 
@@ -1272,7 +1350,7 @@ export function SettingsView({
             <div className="space-y-3">
               <div>
                 <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  {language === 'ru' ? 'Серверная речь (STT)' : 'Server Speech (STT)'}
+                  {language === 'ru' ? 'Серверная речь (STT)' : 'Server speech (STT)'}
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                   {language === 'ru'
@@ -1335,7 +1413,7 @@ export function SettingsView({
                   >
                     {language === 'ru'
                       ? 'Токен OpenAI (для Whisper)'
-                      : 'OpenAI Token (for Whisper)'}
+                      : 'OpenAI token (for Whisper)'}
                   </label>
 
                   <div className="flex items-center gap-2">
@@ -1347,8 +1425,12 @@ export function SettingsView({
                       onChange={(e) => setSttToken(e.target.value)}
                       placeholder={
                         settings.hasSttOpenaiKey
-                          ? '•••••••••••• (введите новый для замены)'
-                          : 'Введите токен OpenAI (sk-...)'
+                          ? language === 'ru'
+                            ? '•••••••••••• (введите новый для замены)'
+                            : '•••••••••••• (enter a new token to replace)'
+                          : language === 'ru'
+                            ? 'Введите токен OpenAI (sk-...)'
+                            : 'Enter OpenAI token (sk-...)'
                       }
                       className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
                     />
@@ -1358,7 +1440,7 @@ export function SettingsView({
                       onClick={handleSaveStt}
                       className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
                     >
-                      Сохранить
+                      {language === 'ru' ? 'Сохранить' : 'Save'}
                     </button>
                     <button
                       type="button"
@@ -1367,13 +1449,22 @@ export function SettingsView({
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer shrink-0"
                     >
                       {sttBusy && <Loader2 className="w-3 h-3 animate-spin" />}
-                      <span>Проверить</span>
+                      <span>{language === 'ru' ? 'Проверить' : 'Verify'}</span>
                     </button>
                   </div>
 
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Whisper обращается к <span className="font-mono">api.openai.com/v1</span>.
-                    Если отдельный токен не задан, будет использован основной токен OpenAI.
+                    {language === 'ru' ? (
+                      <>
+                        Whisper обращается к <span className="font-mono">api.openai.com/v1</span>.
+                        Если отдельный токен не задан, будет использован основной токен OpenAI.
+                      </>
+                    ) : (
+                      <>
+                        Whisper connects to <span className="font-mono">api.openai.com/v1</span>.
+                        If no dedicated token is set, the main OpenAI token will be used.
+                      </>
+                    )}
                   </p>
 
                   {sttStatusText && (
@@ -1482,11 +1573,14 @@ export function SettingsView({
 
             <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
               <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Callback URL для Google Cloud Console
+                {language === 'ru'
+                  ? 'Callback URL для Google Cloud Console'
+                  : 'Callback URL for Google Cloud Console'}
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Добавьте этот адрес в разделе Authorized redirect URIs вашего OAuth 2.0
-                клиента в Google Cloud Console:
+                {language === 'ru'
+                  ? 'Добавьте этот адрес в разделе Authorized redirect URIs вашего OAuth 2.0 клиента в Google Cloud Console:'
+                  : 'Add this address under Authorized redirect URIs of your OAuth 2.0 client in Google Cloud Console:'}
               </p>
               <div className="flex items-center gap-2">
                 <code className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate">
@@ -1498,7 +1592,15 @@ export function SettingsView({
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                 >
                   <Copy className="w-3.5 h-3.5" />
-                  <span>{copiedUri ? 'Скопировано' : 'Копировать'}</span>
+                  <span>
+                    {copiedUri
+                      ? language === 'ru'
+                        ? 'Скопировано'
+                        : 'Copied'
+                      : language === 'ru'
+                        ? 'Копировать'
+                        : 'Copy'}
+                  </span>
                 </button>
               </div>
               <a
@@ -1507,20 +1609,28 @@ export function SettingsView({
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline pt-1"
               >
-                <span>Открыть Google Cloud Credentials</span>
+                <span>
+                  {language === 'ru'
+                    ? 'Открыть Google Cloud Credentials'
+                    : 'Open Google Cloud Credentials'}
+                </span>
                 <ExternalLink className="w-3 h-3" />
               </a>
             </div>
 
             <div className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-3 text-xs">
               <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                <div className="text-slate-400">Конвертация цен</div>
+                <div className="text-slate-400">
+                  {language === 'ru' ? 'Конвертация цен' : 'Currency conversion'}
+                </div>
                 <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
                   1 USD = 80.00 RUB
                 </div>
               </div>
               <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                <div className="text-slate-400">Активная речь (STT)</div>
+                <div className="text-slate-400">
+                  {language === 'ru' ? 'Активная речь (STT)' : 'Active speech (STT)'}
+                </div>
                 <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
                   {sttProvider === 'openai_whisper'
                     ? 'OpenAI Whisper'

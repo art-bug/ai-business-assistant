@@ -204,7 +204,7 @@ export const REASONING_LEVELS: ReasoningMeta[] = [
     id: 'xhigh',
     labelRu: 'Максимальный',
     shortRu: 'Макс.',
-    labelEn: 'Extra High',
+    labelEn: 'Extra high',
     shortEn: 'Max',
     descRu: 'Предельная глубина для сложных задач',
     descEn: 'Maximum reasoning depth',
@@ -959,7 +959,7 @@ export function getModelReasoningSpec(
         supported: false,
         uiStyle: 'google_thinking',
         titleRu: 'Мышление Gemini',
-        titleEn: 'Gemini Thinking',
+        titleEn: 'Gemini thinking',
         defaultEffort: 'off',
         options: [],
       };
@@ -969,7 +969,7 @@ export function getModelReasoningSpec(
       supported: true,
       uiStyle: 'google_thinking',
       titleRu: 'Мышление Gemini',
-      titleEn: 'Gemini Thinking',
+      titleEn: 'Gemini thinking',
       defaultEffort: 'medium',
       options: [
         {
@@ -1219,7 +1219,7 @@ export function getModelReasoningSpec(
       supported: true,
       uiStyle: 'generic_toggle',
       titleRu: 'Режим рассуждений',
-      titleEn: 'Reasoning Mode',
+      titleEn: 'Reasoning mode',
       defaultEffort: 'high',
       options: [
         {

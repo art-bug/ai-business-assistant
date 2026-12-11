@@ -24,10 +24,12 @@ interface SampleFileEntry {
   downloadUrl: string;
 }
 
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} Б`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+function formatFileSize(bytes: number, language: Language): string {
+  if (bytes < 1024) return `${bytes} ${language === 'ru' ? 'Б' : 'B'}`;
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} ${language === 'ru' ? 'КБ' : 'KB'}`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} ${language === 'ru' ? 'МБ' : 'MB'}`;
 }
 
 interface DocumentsWorkspaceProps {
@@ -38,13 +40,13 @@ interface DocumentsWorkspaceProps {
   onLogRefresh: () => void;
 }
 
-const SOURCE_LABELS: Record<DocumentItem['sourceType'], string> = {
-  text: 'Plain Text',
-  rich: 'Rich Text',
-  file: 'Файл',
-  google_doc: 'Google Документ',
-  google_sheet: 'Google Таблица',
-  google_slide: 'Google Презентация',
+const SOURCE_LABELS: Record<DocumentItem['sourceType'], { ru: string; en: string }> = {
+  text: { ru: 'Plain Text', en: 'Plain Text' },
+  rich: { ru: 'Rich Text', en: 'Rich Text' },
+  file: { ru: 'Файл', en: 'File' },
+  google_doc: { ru: 'Google Документ', en: 'Google Doc' },
+  google_sheet: { ru: 'Google Таблица', en: 'Google Sheet' },
+  google_slide: { ru: 'Google Презентация', en: 'Google Slides' },
 };
 
 function parseCsvPreview(csvText: string): string[][] {
@@ -143,7 +145,13 @@ export function DocumentsWorkspace({
         ragChunkCount?: number;
         error?: string;
       };
-      if (!res.ok) throw new Error(data.error || 'Не удалось добавить тестовые документы');
+      if (!res.ok)
+        throw new Error(
+          data.error ||
+            (language === 'ru'
+              ? 'Не удалось добавить тестовые документы'
+              : 'Failed to import sample documents'),
+        );
       const nextDocs = data.allDocuments || [...(data.documents || []), ...documents];
       onDocumentsChange(nextDocs, data.ragChunkCount ?? ragChunkCount);
       if (data.documents && data.documents[0]) {
@@ -166,7 +174,9 @@ export function DocumentsWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: newTitle.trim() || 'Новый документ',
+          title:
+            newTitle.trim() ||
+            (language === 'ru' ? 'Новый документ' : 'New document'),
           sourceType: newType,
           content: newContent,
           richHtml:
@@ -180,7 +190,13 @@ export function DocumentsWorkspace({
         ragChunkCount?: number;
         error?: string;
       };
-      if (!res.ok || !data.document) throw new Error(data.error || 'Ошибка создания документа');
+      if (!res.ok || !data.document)
+        throw new Error(
+          data.error ||
+            (language === 'ru'
+              ? 'Ошибка создания документа'
+              : 'Failed to create document'),
+        );
       onDocumentsChange([data.document, ...documents], data.ragChunkCount ?? ragChunkCount);
       setSelectedDocId(data.document.id);
       setShowNewForm(false);
@@ -207,7 +223,13 @@ export function DocumentsWorkspace({
         ragChunkCount?: number;
         error?: string;
       };
-      if (!res.ok) throw new Error(data.error || 'Ошибка загрузки файлов');
+      if (!res.ok)
+        throw new Error(
+          data.error ||
+            (language === 'ru'
+              ? 'Ошибка загрузки файлов'
+              : 'Failed to upload files'),
+        );
       const added = data.documents || [];
       onDocumentsChange([...added, ...documents], data.ragChunkCount ?? ragChunkCount);
       if (added[0]) setSelectedDocId(added[0].id);
@@ -236,7 +258,13 @@ export function DocumentsWorkspace({
         ragChunkCount?: number;
         error?: string;
       };
-      if (!res.ok || !data.document) throw new Error(data.error || 'Не удалось загрузить ссылку');
+      if (!res.ok || !data.document)
+        throw new Error(
+          data.error ||
+            (language === 'ru'
+              ? 'Не удалось загрузить ссылку'
+              : 'Failed to import Google link'),
+        );
       onDocumentsChange([data.document, ...documents], data.ragChunkCount ?? ragChunkCount);
       setSelectedDocId(data.document.id);
       setGoogleUrl('');
@@ -261,7 +289,11 @@ export function DocumentsWorkspace({
         ragChunkCount?: number;
         error?: string;
       };
-      if (!res.ok || !data.document) throw new Error(data.error || 'Ошибка синхронизации');
+      if (!res.ok || !data.document)
+        throw new Error(
+          data.error ||
+            (language === 'ru' ? 'Ошибка синхронизации' : 'Sync failed'),
+        );
       onDocumentsChange(
         documents.map((d) => (d.id === docId ? data.document! : d)),
         data.ragChunkCount ?? ragChunkCount,
@@ -294,7 +326,11 @@ export function DocumentsWorkspace({
         ragChunkCount?: number;
         error?: string;
       };
-      if (!res.ok || !data.document) throw new Error(data.error || 'Ошибка сохранения');
+      if (!res.ok || !data.document)
+        throw new Error(
+          data.error ||
+            (language === 'ru' ? 'Ошибка сохранения' : 'Save failed'),
+        );
       onDocumentsChange(
         documents.map((d) => (d.id === selectedDoc.id ? data.document! : d)),
         data.ragChunkCount ?? ragChunkCount,
@@ -361,7 +397,7 @@ export function DocumentsWorkspace({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
           >
             <FilePlus2 className="w-3.5 h-3.5" />
-            <span>{language === 'ru' ? 'Создать документ' : 'Create Document'}</span>
+            <span>{language === 'ru' ? 'Создать документ' : 'Create document'}</span>
           </button>
 
           <button
@@ -371,7 +407,7 @@ export function DocumentsWorkspace({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5 text-orange-600" />
-            <span>{language === 'ru' ? 'Добавить файл' : 'Upload File'}</span>
+            <span>{language === 'ru' ? 'Добавить файл' : 'Upload file'}</span>
           </button>
           <input
             ref={fileInputRef}
@@ -393,7 +429,7 @@ export function DocumentsWorkspace({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
           >
             <Link2 className="w-3.5 h-3.5 text-blue-600" />
-            <span>{language === 'ru' ? 'Google-ссылка' : 'Google Link'}</span>
+            <span>{language === 'ru' ? 'Google-ссылка' : 'Google link'}</span>
           </button>
 
           {sampleDocs.length > 0 && (
@@ -413,7 +449,7 @@ export function DocumentsWorkspace({
             >
               <FolderDown className="w-3.5 h-3.5 text-emerald-600" />
               <span>
-                {language === 'ru' ? 'Тестовые документы' : 'Sample Docs'} ({sampleDocs.length})
+                {language === 'ru' ? 'Тестовые документы' : 'Sample docs'} ({sampleDocs.length})
               </span>
             </button>
           )}
@@ -430,7 +466,7 @@ export function DocumentsWorkspace({
         >
           <Database className="w-3.5 h-3.5" />
           <span>
-            {language === 'ru' ? 'База RAG' : 'RAG Index'} ({ragChunkCount})
+            {language === 'ru' ? 'База RAG' : 'RAG index'} ({ragChunkCount})
           </span>
         </button>
       </div>
@@ -481,14 +517,18 @@ export function DocumentsWorkspace({
               onClick={() => setShowNewForm(false)}
               className="px-3 py-1.5 rounded-lg text-xs text-slate-600 dark:text-slate-300 cursor-pointer"
             >
-              Отмена
+              {language === 'ru' ? 'Отмена' : 'Cancel'}
             </button>
             <button
               type="submit"
               disabled={busyAction}
               className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
             >
-              {busyAction ? '...' : 'Создать и индексировать'}
+              {busyAction
+                ? '...'
+                : language === 'ru'
+                  ? 'Создать и индексировать'
+                  : 'Create & index'}
             </button>
           </div>
         </form>
@@ -501,7 +541,9 @@ export function DocumentsWorkspace({
           className="mx-5 mt-3 p-4 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/40 dark:bg-slate-950 space-y-2 shrink-0"
         >
           <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
-            Вставьте открытую на чтение ссылку Google Документа, Таблицы или Презентации
+            {language === 'ru'
+              ? 'Вставьте открытую на чтение ссылку Google Документа, Таблицы или Презентации'
+              : 'Paste a public read-only link to a Google Doc, Sheet, or Slides deck'}
           </div>
           <div className="flex items-center gap-2">
             <input
@@ -509,7 +551,11 @@ export function DocumentsWorkspace({
               required
               value={googleUrl}
               onChange={(e) => setGoogleUrl(e.target.value)}
-              placeholder="https://docs.google.com/document/d/... или /spreadsheets/d/... или /presentation/d/..."
+              placeholder={
+                language === 'ru'
+                  ? 'https://docs.google.com/document/d/... или /spreadsheets/d/... или /presentation/d/...'
+                  : 'https://docs.google.com/document/d/... or /spreadsheets/d/... or /presentation/d/...'
+              }
               className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
             />
             <button
@@ -518,7 +564,7 @@ export function DocumentsWorkspace({
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer shrink-0"
             >
               {busyAction && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>Выгрузить</span>
+              <span>{language === 'ru' ? 'Выгрузить' : 'Import'}</span>
             </button>
           </div>
         </form>
@@ -551,10 +597,10 @@ export function DocumentsWorkspace({
                 {sampleDocs.every((sample) => documents.some((doc) => doc.title === sample.name))
                   ? language === 'ru'
                     ? 'Все добавлены'
-                    : 'All Imported'
+                    : 'All imported'
                   : language === 'ru'
                     ? 'Добавить все в базу'
-                    : 'Import All'}
+                    : 'Import all'}
               </span>
             </button>
           </div>
@@ -573,7 +619,7 @@ export function DocumentsWorkspace({
                       {sample.name}
                     </div>
                     <div className="text-[11px] text-slate-400 font-mono">
-                      {formatFileSize(sample.sizeBytes)}
+                      {formatFileSize(sample.sizeBytes, language)}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -621,10 +667,14 @@ export function DocumentsWorkspace({
             <div className="flex items-center justify-between gap-4">
               <div>
                 <h3 className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100">
-                  Векторный поиск по RAG-базе (IndexFlatIP)
+                  {language === 'ru'
+                    ? 'Векторный поиск по RAG-базе (IndexFlatIP)'
+                    : 'Vector search across RAG index (IndexFlatIP)'}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Индексированы документы, Google-ссылки, совещания и события календаря · Всего чанков:{' '}
+                  {language === 'ru'
+                    ? 'Индексированы документы, Google-ссылки, совещания и события календаря · Всего чанков:'
+                    : 'Indexed documents, Google links, meetings, Telegram chats, and calendar events · Total chunks:'}{' '}
                   <span className="font-mono font-semibold">{ragChunkCount}</span>
                 </p>
               </div>
@@ -637,7 +687,11 @@ export function DocumentsWorkspace({
                   type="text"
                   value={ragQuery}
                   onChange={(e) => setRagQuery(e.target.value)}
-                  placeholder="Введите смысловой запрос для поиска по чанкам..."
+                  placeholder={
+                    language === 'ru'
+                      ? 'Введите смысловой запрос для поиска по чанкам...'
+                      : 'Enter a semantic query to search indexed chunks...'
+                  }
                   className="w-full pl-8 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500"
                 />
               </div>
@@ -646,7 +700,13 @@ export function DocumentsWorkspace({
                 disabled={ragSearching}
                 className="px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-medium cursor-pointer shrink-0"
               >
-                {ragSearching ? 'Поиск...' : 'Найти чанки'}
+                {ragSearching
+                  ? language === 'ru'
+                    ? 'Поиск...'
+                    : 'Searching...'
+                  : language === 'ru'
+                    ? 'Найти чанки'
+                    : 'Search chunks'}
               </button>
             </form>
           </div>
@@ -654,10 +714,14 @@ export function DocumentsWorkspace({
           {ragHits.length > 0 && (
             <div className="space-y-2.5">
               <div className="text-xs text-slate-500">
-                Режим поиска:{' '}
+                {language === 'ru' ? 'Режим поиска:' : 'Search mode:'}{' '}
                 {ragUsedOpenAi
-                  ? 'OpenAI Embeddings (text-embedding-3-small) + косинусное сходство'
-                  : 'Локальный гибридный индекс (укажите OpenAI-ключ для векторных эмбеддингов)'}
+                  ? language === 'ru'
+                    ? 'OpenAI Embeddings (text-embedding-3-small) + косинусное сходство'
+                    : 'OpenAI Embeddings (text-embedding-3-small) + cosine similarity'
+                  : language === 'ru'
+                    ? 'Локальный гибридный индекс (укажите OpenAI-ключ для векторных эмбеддингов)'
+                    : 'Local hybrid index (add an OpenAI API key for vector embeddings)'}
               </div>
               {ragHits.map((hit) => (
                 <div
@@ -668,14 +732,20 @@ export function DocumentsWorkspace({
                     <div className="font-semibold text-slate-900 dark:text-slate-100">
                       {hit.sourceTitle}{' '}
                       <span className="font-normal text-slate-400">
-                        · чанк #{hit.chunkIndex + 1} ·{' '}
+                        · {language === 'ru' ? 'чанк' : 'chunk'} #{hit.chunkIndex + 1} ·{' '}
                         {hit.sourceType === 'meeting'
-                          ? 'Совещание'
+                          ? language === 'ru'
+                            ? 'Совещание'
+                            : 'Meeting'
                           : hit.sourceType === 'calendar'
-                            ? 'Календарь'
+                            ? language === 'ru'
+                              ? 'Календарь'
+                              : 'Calendar'
                             : hit.sourceType === 'telegram'
                               ? 'Telegram'
-                              : 'Документ'}
+                              : language === 'ru'
+                                ? 'Документ'
+                                : 'Document'}
                       </span>
                     </div>
                     <span className="font-mono text-blue-600 dark:text-blue-400 font-medium">
@@ -696,7 +766,7 @@ export function DocumentsWorkspace({
           <div className="w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 overflow-y-auto p-3 space-y-1.5">
             {documents.length === 0 ? (
               <div className="py-8 text-center text-xs text-slate-400">
-                Нет документов
+                {language === 'ru' ? 'Нет документов' : 'No documents'}
               </div>
             ) : (
               documents.map((doc) => {
@@ -734,9 +804,11 @@ export function DocumentsWorkspace({
                       </button>
                     </div>
                     <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-1">
-                      <span>{SOURCE_LABELS[doc.sourceType]}</span>
+                      <span>{SOURCE_LABELS[doc.sourceType][language]}</span>
                       <span aria-hidden="true">·</span>
-                      <span className="font-mono">{doc.chunkCount} ч.</span>
+                      <span className="font-mono">
+                        {doc.chunkCount} {language === 'ru' ? 'ч.' : 'ch.'}
+                      </span>
                     </div>
                   </div>
                 );
@@ -777,7 +849,7 @@ export function DocumentsWorkspace({
                           <RefreshCw
                             className={`w-3.5 h-3.5 ${busyAction ? 'animate-spin' : ''}`}
                           />
-                          <span>Обновить</span>
+                          <span>{language === 'ru' ? 'Обновить' : 'Refresh'}</span>
                         </button>
                       </>
                     )}
@@ -789,14 +861,18 @@ export function DocumentsWorkspace({
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
                     >
                       <Save className="w-3.5 h-3.5" />
-                      <span>{savingDoc ? '...' : 'Сохранить'}</span>
+                      <span>
+                        {savingDoc ? '...' : language === 'ru' ? 'Сохранить' : 'Save'}
+                      </span>
                     </button>
                   </div>
                 </div>
 
                 {selectedDoc.sourceType === 'rich' && (
                   <div className="flex items-center gap-1.5 py-2 border-b border-slate-100 dark:border-slate-800 text-xs shrink-0">
-                    <span className="text-slate-400 mr-1">Rich-формат:</span>
+                    <span className="text-slate-400 mr-1">
+                      {language === 'ru' ? 'Rich-формат:' : 'Rich format:'}
+                    </span>
                     <button
                       type="button"
                       onClick={() => applyRichFormat('##')}
@@ -809,11 +885,13 @@ export function DocumentsWorkspace({
                       onClick={() => applyRichFormat('-')}
                       className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                     >
-                      Список
+                      {language === 'ru' ? 'Список' : 'List'}
                     </button>
                     <button
                       type="button"
-                      onClick={() => applyRichFormat('**Выделение**')}
+                      onClick={() =>
+                        applyRichFormat(language === 'ru' ? '**Выделение**' : '**Bold**')
+                      }
                       className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold cursor-pointer"
                     >
                       B
@@ -857,7 +935,9 @@ export function DocumentsWorkspace({
               </>
             ) : (
               <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                Выберите или создайте документ
+                {language === 'ru'
+                  ? 'Выберите или создайте документ'
+                  : 'Select or create a document'}
               </div>
             )}
           </div>

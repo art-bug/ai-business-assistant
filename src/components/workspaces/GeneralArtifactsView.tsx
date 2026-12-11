@@ -71,10 +71,13 @@ export function GeneralArtifactsView({
                 )}
               </div>
               <span className="text-[11px] font-mono text-slate-400 shrink-0">
-                {new Date(art.createdAt).toLocaleTimeString('ru-RU', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
+                {new Date(art.createdAt).toLocaleTimeString(
+                  language === 'ru' ? 'ru-RU' : 'en-US',
+                  {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  },
+                )}
               </span>
             </div>
 

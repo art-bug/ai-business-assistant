@@ -1,120 +1,123 @@
-# FocusDesk — Персональный AI бизнес-ассистент
+> **English** | [Русский](README_RU.md)
 
-Локальное и серверное рабочее пространство AI-ассистента с инструментами управления задачами, календарём, документами (RAG), анализом совещаний, интеграцией Telegram-бота и журналом решений и расходов.
+# FocusDesk — Personal AI Business Assistant
 
-## Основные возможности
+A local and self-hosted AI assistant workspace combining task management, calendar scheduling, a RAG document knowledge base, meeting transcription & analysis, Telegram bot integration, and a transparent decision & cost log.
 
-- **AI-чаты с выбором модели и ризонинга**
-  - Независимые черновики сообщений для каждого чата.
-  - Переключатель модели (`GPT-6 Luna`, `GPT-6 Terra`, `GPT-6 Sol`, `GPT-6.2 Luna`, `GPT-6.2 Terra`, `GPT-6.2 Sol`) и уровня ризонинга (`Низкий`, `Средний`, `Высокий`, `Максимальный`) прямо в окне ввода сообщения.
-  - Поддержка произвольного OpenAI-совместимого Base URL и внешних **MCP-серверов** (инструменты подключаются динамически).
-- **Инструменты (левая панель → вкладка «Инструменты»)**
-  - **Задачи** — интеграция с Todoist API v1 и вкладка **«Предлагаемые задачи»**, в которую попадают поручения из совещаний и Telegram-групп.
-  - **Календарь** — просмотр и планирование событий через Google Calendar API v3 (OAuth 2.0).
-  - **Документы** — хранение и редактирование документов, загрузка файлов (PDF, DOCX, TXT, MD, CSV), импорт публичных ссылок Google Docs / Sheets / Slides и векторный поиск по базе знаний (RAG).
-  - **Совещания** — загрузка и расшифровка аудио/видео встреч с индексацией в RAG и автоматическим выделением поручений.
-  - **Telegram** — обнаружение групп и чатов бота, просмотр переписки, отправка сообщений и выполнение поручений через AI-агента, индексация переписки в RAG, поиск поручений и отправка предложений в Telegram с кнопками **«Создать в Todoist»** и **«Отклонить»**, а также прямые команды боту в Telegram (например: *«Создай задачу подготовить отчёт к пятнице»*).
-- **Серверная речь (STT)**
-  - По умолчанию используется локальная модель **NVIDIA Nemotron 3.5 ASR (0.6B INT8)** на базе ONNX с загрузкой прямо из раздела **Настройки**.
-  - Доступен альтернативный облачный вариант **OpenAI Whisper**.
-- **Тестовые образцы**
-  - В каталоге `test-samples/` находятся готовые тестовые документы и аудиозаписи совещаний, доступные для скачивания и импорта в разделах **Документы** и **Совещания**.
-- **Панель администратора**
-  - Журнал всех решений агента, вызванных инструментов, использованных токенов и расчёт стоимости.
+## Key Features
 
-## Требования
+- **Streaming AI Chats with Model & Reasoning Controls**
+  - Real-time streaming responses (SSE) with independent message drafts per chat.
+  - Inline model picker with collapsible provider groups (sorted newest-first and lightweight-to-heavyweight within each release) and automatic discovery of models available through a configured gateway.
+  - Provider-adaptive reasoning / thinking controls (e.g., `Low`, `Medium` default, `High`, `Extra High` for OpenAI, thinking budgets for Google Gemini / Anthropic Claude, etc.) with per-model preference memory.
+  - Provider presets (OpenAI, Google) or custom OpenAI-compatible Base URL, plus external **MCP server** support (tools are loaded dynamically).
+- **Workspace Tools (Left Sidebar → "Tools" Tab)**
+  - **Tasks** — live Todoist API v1 integration plus a **Suggested Tasks** tab populated with action items extracted from meetings and Telegram groups.
+  - **Calendar** — weekly schedule viewer and event creation via Google Calendar API v3 (OAuth 2.0).
+  - **Documents** — document editor, file uploads (PDF, DOCX, TXT, MD, CSV), public Google Docs / Sheets / Slides link import, and vector search across the RAG knowledge base.
+  - **Meetings** — drag-and-drop audio/video/transcript upload with server-side transcription, RAG indexing, summary & key decisions extraction, and automated task proposals.
+  - **Telegram** — automatic discovery of bot groups and chats, message feed, AI-agent actions and direct bot replies, RAG indexing of group threads, AI action-item extraction with interactive **Create in Todoist** / **Dismiss** buttons inside Telegram, and direct bot commands (e.g., *"Create a task to prepare the report by Friday"*).
+- **Server-Side Speech-to-Text (STT)**
+  - Uses local **NVIDIA Nemotron 3.5 ASR (0.6B INT8)** via ONNX by default, downloadable directly from **Settings**.
+  - Optional cloud fallback via **OpenAI Whisper**.
+- **Built-In Test Samples**
+  - Ready-to-use sample documents and meeting audio recordings live in `test-samples/` and can be downloaded or imported directly from **Documents** and **Meetings**.
+- **Admin Logs**
+  - Full audit trail of agent decisions, tool calls, token usage, and cost calculations.
 
-- **Node.js** версии `22.6+` (рекомендуется `22.14+`, требуется для запуска `node server.ts` в production-режиме)
-- **npm** (или **bun**)
+## Requirements
 
-## 1. Установка зависимостей
+- **Node.js** `22.6+` (recommended `22.14+`, required to run `node server.ts` in production)
+- **npm** (or **bun**)
+
+## 1. Install Dependencies
 
 ```bash
 npm install
 ```
 
-## 2. Настройка переменных окружения
+## 2. Configure Environment Variables
 
-Скопируйте шаблон `.env.example` в `.env`:
+Copy `.env.example` to `.env`:
 
 ```bash
 cp .env.example .env
 ```
 
-Откройте `.env` и задайте базовый адрес сервера:
+Open `.env` and set the base application URL:
 
 ```env
 APP_URL="http://localhost:3000"
 ```
 
-Остальные переменные (`CREDENTIALS_ENCRYPTION_KEY`, `OPENAI_API_KEY`, `TODOIST_API_TOKEN`, `TELEGRAM_BOT_TOKEN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) можно оставить пустыми и задать ключи прямо в интерфейсе приложения в разделе **Настройки**.
+All other variables (`CREDENTIALS_ENCRYPTION_KEY`, `OPENAI_API_KEY`, `TODOIST_API_TOKEN`, `TELEGRAM_BOT_TOKEN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) can be left blank and configured directly inside the app under **Settings**.
 
-## 3. Запуск в режиме разработки
+## 3. Run in Development Mode
 
 ```bash
 npm run dev
 ```
 
-Сервер Express + Vite запустится на одном порту. Откройте в браузере:
+Express + Vite run together on a single port. Open in your browser:
 
 - `http://localhost:3000`
 
-## 4. Сборка и запуск в production-режиме
+## 4. Build & Run in Production
 
-Соберите фронтенд-бандл:
+Build the frontend bundle:
 
 ```bash
 npm run build
 ```
 
-Запустите сервер в production-режиме:
+Start the production server:
 
 ```bash
 NODE_ENV=production npm start
 ```
 
-> При использовании Windows PowerShell задайте переменную перед запуском:
+> On Windows PowerShell, set the environment variable first:
 > `$env:NODE_ENV="production"; npm start`
 
-## 5. Подключение интеграций в Настройках
+## 5. Connecting Integrations in Settings
 
-После открытия `http://localhost:3000` перейдите в **Настройки** (кнопка внизу левой панели):
+After opening `http://localhost:3000`, click **Settings** at the bottom of the left sidebar:
 
-1. **OpenAI / шлюз и MCP**
-   - Укажите API-токен OpenAI (или совместимого шлюза), при необходимости выберите модель эхо-проверки (`GPT-6 Luna` или `GPT-6.2 Luna`), Base URL и URL внешнего **MCP-сервера** (+ опциональный Bearer-токен MCP).
-   - Нажмите **Сохранить** и **Проверить**.
+1. **OpenAI / Gateway & MCP**
+   - Enter your OpenAI (or compatible gateway) API token, optionally select a lightweight model for token verification (`OpenAI Luna` by default), and expand **Base URL** (provider preset or custom URL) and the nested **MCP server** section (URL + optional Bearer token).
+   - Click **Save** and **Verify**.
 
 2. **Todoist**
-   - Вставьте персональный API-токен Todoist и нажмите **Сохранить** / **Проверить** (используется Todoist Unified API v1).
+   - Paste your personal Todoist API token and click **Save** / **Verify** (uses Todoist Unified API v1).
 
-3. **Telegram-бот**
-   - Укажите **Название бота** и **Токен Telegram-бота** (полученный у `@BotFather`), затем нажмите **Сохранить** и **Проверить**.
-   - Чтобы бот получал все сообщения в групповых чатах (а не только упоминания и команды), отключите Group Privacy в `@BotFather` (`/setprivacy` → `Disable`) и добавьте бота в нужные группы.
-   - При получении обновлений группы автоматически появляются во вкладке **Инструменты → Telegram**, а их переписка индексируется в RAG-базу.
+3. **Telegram Bot**
+   - Enter the **Bot Name** and **Telegram Bot Token** (from `@BotFather`), then click **Save** and **Verify**.
+   - To allow the bot to read all group messages (not just mentions and commands), disable Group Privacy in `@BotFather` (`/setprivacy` → `Disable`) and add the bot to your groups.
+   - As updates arrive, groups automatically appear under **Tools → Telegram** and their messages are indexed into RAG.
 
 4. **Google Calendar**
-   - В [Google Cloud Console — Credentials](https://console.cloud.google.com/apis/credentials) добавьте в **Authorized redirect URIs** локальный callback:
+   - In [Google Cloud Console — Credentials](https://console.cloud.google.com/apis/credentials), add the local callback to **Authorized redirect URIs**:
      ```text
      http://localhost:3000/auth/google/callback
      ```
-   - Укажите `Client ID`, `Client Secret` и `Google Redirect URI` (`http://localhost:3000/auth/google/callback`), затем нажмите **Сохранить** и **Проверить** для прохождения OAuth-авторизации.
+   - Enter `Client ID`, `Client Secret`, and `Google Redirect URI` (`http://localhost:3000/auth/google/callback`), then click **Save** and **Verify** to complete OAuth authorization.
 
-5. **Серверная речь (STT)**
-   - В правой колонке настроек выберите **NVIDIA Nemotron** (при необходимости нажмите **Скачать Nemotron** для загрузки весов на сервер) или **OpenAI Whisper** (с отдельным или основным токеном OpenAI).
+5. **Server Speech-to-Text (STT)**
+   - In the right column of Settings, select **NVIDIA Nemotron** (click **Download Nemotron** to fetch weights to the server if needed) or **OpenAI Whisper** (using either the primary OpenAI token or a dedicated key).
 
-## 6. Локальное хранение данных и сброс состояния
+## 6. Local Storage & Resetting State
 
-Сервер автоматически сохраняет рабочие данные в каталог `data/` (исключён из Git в `.gitignore`):
-- `data/workspace-db.json` — чаты, документы, совещания, предложенные задачи, группы и сообщения Telegram, зашифрованные токены и журнал решений и расходов;
-- `data/rag-vectors.json` — векторный индекс чанков RAG;
-- `data/models/` — локально загруженные файлы модели NVIDIA Nemotron;
-- `data/.enc.key` — локальный ключ шифрования AES-256-GCM (если не задана переменная `CREDENTIALS_ENCRYPTION_KEY`).
+The server automatically persists workspace data in the `data/` directory (gitignored in `.gitignore`):
+- `data/workspace-db.json` — chats, documents, meetings, suggested tasks, Telegram groups/messages, encrypted credentials, and the decision & cost log;
+- `data/rag-vectors.json` — RAG chunk vector index;
+- `data/models/` — locally downloaded NVIDIA Nemotron weights;
+- `data/.enc.key` — local AES-256-GCM encryption key (generated automatically when `CREDENTIALS_ENCRYPTION_KEY` is not set).
 
-Чтобы сбросить состояние к исходному демонстрационному виду, остановите сервер, удалите каталог `data/` и запустите приложение заново.
+To reset the workspace back to its initial demo state, stop the server, delete the `data/` directory, and restart the app.
 
-## Полезные команды
+## Useful Commands
 
-- `npm run dev` — запуск сервера разработки на порту `3000`
-- `npm run lint` — проверка типов TypeScript (`tsc --noEmit`)
-- `npm run build` — сборка фронтенда в каталог `dist/`
-- `NODE_ENV=production npm start` — запуск собранного сервера
+- `npm run dev` — start the development server on port `3000`
+- `npm run lint` — run TypeScript type checking (`tsc --noEmit`)
+- `npm run build` — build the frontend into `dist/`
+- `NODE_ENV=production npm start` — run the built server in production mode

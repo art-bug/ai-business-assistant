@@ -142,7 +142,13 @@ export function CalendarWorkspace({
         }),
       });
       const data = (await res.json()) as { event?: CalendarEvent; error?: string };
-      if (!res.ok) throw new Error(data.error || 'Не удалось создать событие');
+      if (!res.ok)
+        throw new Error(
+          data.error ||
+            (language === 'ru'
+              ? 'Не удалось создать событие'
+              : 'Failed to create event'),
+        );
       setShowCreateModal(false);
       setNewSummary('');
       setNewDesc('');
@@ -246,7 +252,7 @@ export function CalendarWorkspace({
             onClick={loadEvents}
             disabled={loading}
             className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-            title="Обновить"
+            title={language === 'ru' ? 'Обновить' : 'Refresh'}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -256,7 +262,7 @@ export function CalendarWorkspace({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>{language === 'ru' ? 'Создать' : 'New Event'}</span>
+            <span>{language === 'ru' ? 'Создать' : 'New event'}</span>
           </button>
         </div>
       </div>
@@ -376,7 +382,9 @@ export function CalendarWorkspace({
                       </div>
                       <div className="text-[10px] font-mono opacity-90 truncate">
                         {ev.allDay
-                          ? 'Весь день'
+                          ? language === 'ru'
+                            ? 'Весь день'
+                            : 'All day'
                           : startDt.toLocaleTimeString(locale, {
                               hour: '2-digit',
                               minute: '2-digit',
@@ -490,7 +498,9 @@ export function CalendarWorkspace({
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
                 >
-                  <span>Открыть в Google</span>
+                  <span>
+                    {language === 'ru' ? 'Открыть в Google' : 'Open in Google'}
+                  </span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}
@@ -508,7 +518,7 @@ export function CalendarWorkspace({
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100">
-                {language === 'ru' ? 'Новое событие в Google Календаре' : 'New Calendar Event'}
+                {language === 'ru' ? 'Новое событие в Google Календаре' : 'New calendar event'}
               </h3>
               <button
                 type="button"

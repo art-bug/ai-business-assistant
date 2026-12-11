@@ -53,10 +53,10 @@ const CHAT_TYPE_LABELS: Record<TelegramGroup['type'], { ru: string; en: string }
   channel: { ru: 'Канал', en: 'Channel' },
 };
 
-function formatMessageTime(iso: string): string {
+function formatMessageTime(iso: string, language: Language): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleString('ru-RU', {
+  return d.toLocaleString(language === 'ru' ? 'ru-RU' : 'en-US', {
     day: '2-digit',
     month: '2-digit',
     hour: '2-digit',
@@ -160,7 +160,14 @@ export function TelegramWorkspace({
         ragChunkCount?: number;
       };
       if (!res.ok || !data.ok) {
-        setNotice({ ok: false, text: data.error || 'Не удалось обновить Telegram' });
+        setNotice({
+          ok: false,
+          text:
+            data.error ||
+            (language === 'ru'
+              ? 'Не удалось обновить Telegram'
+              : 'Failed to sync Telegram'),
+        });
         return;
       }
       if (data.groups) setGroups(data.groups);
@@ -201,7 +208,14 @@ export function TelegramWorkspace({
         ragChunkCount?: number;
       };
       if (!res.ok || !data.ok) {
-        setNotice({ ok: false, text: data.error || 'Ошибка анализа переписки' });
+        setNotice({
+          ok: false,
+          text:
+            data.error ||
+            (language === 'ru'
+              ? 'Ошибка анализа переписки'
+              : 'Failed to analyze chat messages'),
+        });
         return;
       }
       if (data.groups) setGroups(data.groups);
@@ -213,8 +227,12 @@ export function TelegramWorkspace({
         ok: true,
         text:
           count > 0
-            ? `Найдено поручений: ${count}. Добавлены в «Предлагаемые задачи» и отправлены в Telegram с кнопками.`
-            : 'Новых явных поручений в последних сообщениях не обнаружено.',
+            ? language === 'ru'
+              ? `Найдено поручений: ${count}. Добавлены в «Предлагаемые задачи» и отправлены в Telegram с кнопками.`
+              : `Found ${count} action item(s). Added to "Suggested tasks" and posted to Telegram with approval buttons.`
+            : language === 'ru'
+              ? 'Новых явных поручений в последних сообщениях не обнаружено.'
+              : 'No new explicit action items found in recent messages.',
       });
       onLogRefresh();
     } finally {
@@ -251,7 +269,14 @@ export function TelegramWorkspace({
         ragChunkCount?: number;
       };
       if (!res.ok || !data.ok) {
-        setNotice({ ok: false, text: data.error || 'Не удалось отправить сообщение' });
+        setNotice({
+          ok: false,
+          text:
+            data.error ||
+            (language === 'ru'
+              ? 'Не удалось отправить сообщение'
+              : 'Failed to send message'),
+        });
         return;
       }
       setComposeText('');
@@ -264,8 +289,13 @@ export function TelegramWorkspace({
         ok: true,
         text:
           sendMode === 'agent'
-            ? data.assistantMessage?.content || 'AI-агент обработал запрос.'
-            : 'Сообщение отправлено в Telegram.',
+            ? data.assistantMessage?.content ||
+              (language === 'ru'
+                ? 'AI-агент обработал запрос.'
+                : 'AI agent processed the request.')
+            : language === 'ru'
+              ? 'Сообщение отправлено в Telegram.'
+              : 'Message sent to Telegram.',
       });
       onLogRefresh();
     } finally {
@@ -280,11 +310,14 @@ export function TelegramWorkspace({
           <Send className="w-6 h-6 text-blue-600 dark:text-blue-400" />
         </div>
         <h3 className="font-display font-semibold text-base text-slate-900 dark:text-slate-100">
-          Telegram-бот не подключен
+          {language === 'ru'
+            ? 'Telegram-бот не подключен'
+            : 'Telegram bot is not connected'}
         </h3>
         <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mt-1.5 leading-relaxed">
-          Укажите название и токен Telegram-бота в настройках, чтобы видеть группы, читать и отправлять
-          сообщения через AI-агента и предлагать задачи в Todoist прямо из переписки.
+          {language === 'ru'
+            ? 'Укажите название и токен Telegram-бота в настройках, чтобы видеть группы, читать и отправлять сообщения через AI-агента и предлагать задачи в Todoist прямо из переписки.'
+            : 'Enter your Telegram bot name and token in Settings to view groups, read and send messages via the AI agent, and propose Todoist tasks directly from conversations.'}
         </p>
         <button
           type="button"
@@ -292,7 +325,7 @@ export function TelegramWorkspace({
           className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
         >
           <Settings className="w-3.5 h-3.5" />
-          <span>Открыть настройки</span>
+          <span>{language === 'ru' ? 'Открыть настройки' : 'Open settings'}</span>
         </button>
       </div>
     );
@@ -315,7 +348,9 @@ export function TelegramWorkspace({
             )}
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-            Сообщения групп индексируются в RAG-базу · Задачи предлагаются в «Предлагаемые задачи» и в Telegram
+            {language === 'ru'
+              ? 'Сообщения групп индексируются в RAG-базу · Задачи предлагаются в «Предлагаемые задачи» и в Telegram'
+              : 'Group messages are indexed in RAG · Action items are added to "Suggested tasks" and posted to Telegram'}
           </p>
         </div>
 
@@ -333,7 +368,7 @@ export function TelegramWorkspace({
               ) : (
                 <Sparkles className="w-3.5 h-3.5" />
               )}
-              <span>{language === 'ru' ? 'Найти задачи (AI)' : 'Find Tasks (AI)'}</span>
+              <span>{language === 'ru' ? 'Найти задачи (AI)' : 'Find tasks (AI)'}</span>
             </button>
           )}
 
@@ -355,7 +390,7 @@ export function TelegramWorkspace({
         {/* Groups Sidebar */}
         <div className="w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 overflow-y-auto p-3 space-y-1.5 bg-slate-50/50 dark:bg-slate-950/40">
           <div className="px-1.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-            {language === 'ru' ? `Группы и чаты (${groups.length})` : `Groups & Chats (${groups.length})`}
+            {language === 'ru' ? `Группы и чаты (${groups.length})` : `Groups & chats (${groups.length})`}
           </div>
 
           {loading ? (
@@ -364,10 +399,15 @@ export function TelegramWorkspace({
             </div>
           ) : groups.length === 0 ? (
             <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs text-slate-500 dark:text-slate-400 space-y-2 leading-relaxed">
-              <p>Бот пока не обнаружил ни одной группы или переписки.</p>
+              <p>
+                {language === 'ru'
+                  ? 'Бот пока не обнаружил ни одной группы или переписки.'
+                  : 'No groups or conversations discovered by the bot yet.'}
+              </p>
               <p className="text-[11px]">
-                Добавьте бота в Telegram-группу, отправьте туда сообщение (или напишите боту в личку) и
-                нажмите «Обновить».
+                {language === 'ru'
+                  ? 'Добавьте бота в Telegram-группу, отправьте туда сообщение (или напишите боту в личку) и нажмите «Обновить».'
+                  : 'Add the bot to a Telegram group, send a message there (or DM the bot), and click Sync.'}
               </p>
             </div>
           ) : (
@@ -395,7 +435,8 @@ export function TelegramWorkspace({
                   <div className="flex items-center justify-between gap-1 text-[11px] text-slate-400 mt-1">
                     <span className="truncate">{typeLabel}</span>
                     <span className="font-mono tabular-nums shrink-0">
-                      {grp.messageCount} · {grp.indexedChunkCount} ч.
+                      {grp.messageCount} · {grp.indexedChunkCount}{' '}
+                      {language === 'ru' ? 'ч.' : 'ch.'}
                     </span>
                   </div>
                   {grp.lastMessagePreview && (
@@ -448,7 +489,11 @@ export function TelegramWorkspace({
               <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5">
                 {messages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center text-xs text-slate-400">
-                    <p>В этой группе пока нет сообщений, полученных ботом.</p>
+                    <p>
+                      {language === 'ru'
+                        ? 'В этой группе пока нет сообщений, полученных ботом.'
+                        : 'No messages received by the bot in this group yet.'}
+                    </p>
                   </div>
                 ) : (
                   messages.map((msg) => (
@@ -473,12 +518,12 @@ export function TelegramWorkspace({
                           )}
                           {msg.fromBot && (
                             <span className="px-1.5 py-0.5 rounded border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 text-[10px] font-medium text-blue-600 dark:text-blue-400">
-                              Бот
+                              {language === 'ru' ? 'Бот' : 'Bot'}
                             </span>
                           )}
                         </div>
                         <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
-                          {formatMessageTime(msg.createdAt)}
+                          {formatMessageTime(msg.createdAt, language)}
                         </span>
                       </div>
                       <p className="text-xs text-slate-700 dark:text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
@@ -506,7 +551,7 @@ export function TelegramWorkspace({
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                       }`}
                     >
-                      Через AI-агента
+                      {language === 'ru' ? 'Через AI-агента' : 'Via AI agent'}
                     </button>
                     <button
                       type="button"
@@ -517,11 +562,13 @@ export function TelegramWorkspace({
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                       }`}
                     >
-                      От имени бота
+                      {language === 'ru' ? 'От имени бота' : 'As bot'}
                     </button>
                   </div>
                   <span className="text-[11px] text-slate-400">
-                    В Telegram боту можно писать напрямую: «Создай задачу подготовить отчёт к пятнице»
+                    {language === 'ru'
+                      ? 'В Telegram боту можно писать напрямую: «Создай задачу подготовить отчёт к пятнице»'
+                      : 'In Telegram you can message the bot directly: "Create a task to prepare the report by Friday"'}
                   </span>
                 </div>
 
@@ -539,8 +586,12 @@ export function TelegramWorkspace({
                     }}
                     placeholder={
                       sendMode === 'agent'
-                        ? 'Поручение AI-агенту (напр.: «Напомни команде про релиз» или «Перескажи обсуждение»)...'
-                        : 'Текст сообщения для отправки в выбранную группу...'
+                        ? language === 'ru'
+                          ? 'Поручение AI-агенту (напр.: «Напомни команде про релиз» или «Перескажи обсуждение»)...'
+                          : 'Ask the AI agent (e.g. "Remind the team about the release" or "Summarize the thread")...'
+                        : language === 'ru'
+                          ? 'Текст сообщения для отправки в выбранную группу...'
+                          : 'Message text to send to the selected group...'
                     }
                     className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 resize-none"
                   />
@@ -555,14 +606,16 @@ export function TelegramWorkspace({
                     ) : (
                       <Send className="w-3.5 h-3.5" />
                     )}
-                    <span>Отправить</span>
+                    <span>{language === 'ru' ? 'Отправить' : 'Send'}</span>
                   </button>
                 </div>
               </form>
             </>
           ) : (
             <div className="h-full flex items-center justify-center text-xs text-slate-400 p-6 text-center">
-              Выберите группу слева или добавьте бота в чат Telegram, чтобы начать работу.
+              {language === 'ru'
+                ? 'Выберите группу слева или добавьте бота в чат Telegram, чтобы начать работу.'
+                : 'Select a group on the left or add the bot to a Telegram chat to get started.'}
             </div>
           )}
         </div>

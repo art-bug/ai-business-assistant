@@ -131,7 +131,11 @@ export function TasksWorkspace({
         }),
       });
       const data = (await res.json()) as { task?: TodoistTask; error?: string };
-      if (!res.ok) throw new Error(data.error || 'Ошибка создания задачи');
+      if (!res.ok)
+        throw new Error(
+          data.error ||
+            (language === 'ru' ? 'Ошибка создания задачи' : 'Failed to create task'),
+        );
       if (data.task) {
         setTasks((prev) => [data.task!, ...prev]);
       }
@@ -155,7 +159,12 @@ export function TasksWorkspace({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ complete: nextDone }),
       });
-      if (!res.ok) throw new Error('Не удалось обновить задачу');
+      if (!res.ok)
+        throw new Error(
+          language === 'ru'
+            ? 'Не удалось обновить задачу'
+            : 'Failed to update task',
+        );
       onLogRefresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -220,7 +229,13 @@ export function TasksWorkspace({
         createdTask?: TodoistTask;
         error?: string;
       };
-      if (!res.ok) throw new Error(data.error || 'Не удалось создать задачу');
+      if (!res.ok)
+        throw new Error(
+          data.error ||
+            (language === 'ru'
+              ? 'Не удалось создать задачу'
+              : 'Failed to create task'),
+        );
       onSuggestedUpdated(
         suggestedTasks.map((s) => (s.id === item.id && data.suggestedTask ? data.suggestedTask : s)),
       );
@@ -330,7 +345,7 @@ export function TasksWorkspace({
               {/* Todoist-style Projects column */}
               <div className="w-52 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 overflow-y-auto space-y-1">
                 <div className="text-[11px] font-medium text-slate-400 px-2 pb-1">
-                  {language === 'ru' ? 'Проекты Todoist' : 'Todoist Projects'}
+                  {language === 'ru' ? 'Проекты Todoist' : 'Todoist projects'}
                 </div>
                 <button
                   type="button"
@@ -434,10 +449,18 @@ export function TasksWorkspace({
                       }
                       className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200"
                     >
-                      <option value={4}>P1 (Критичный)</option>
-                      <option value={3}>P2 (Высокий)</option>
-                      <option value={2}>P3 (Средний)</option>
-                      <option value={1}>P4 (Обычный)</option>
+                      <option value={4}>
+                        {language === 'ru' ? 'P1 (Критичный)' : 'P1 (Critical)'}
+                      </option>
+                      <option value={3}>
+                        {language === 'ru' ? 'P2 (Высокий)' : 'P2 (High)'}
+                      </option>
+                      <option value={2}>
+                        {language === 'ru' ? 'P3 (Средний)' : 'P3 (Medium)'}
+                      </option>
+                      <option value={1}>
+                        {language === 'ru' ? 'P4 (Обычный)' : 'P4 (Normal)'}
+                      </option>
                     </select>
                     <input
                       type="date"
@@ -451,7 +474,11 @@ export function TasksWorkspace({
                 {loading && tasks.length === 0 ? (
                   <div className="py-12 flex items-center justify-center text-xs text-slate-400 gap-2">
                     <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-                    <span>Загрузка задач из Todoist...</span>
+                    <span>
+                      {language === 'ru'
+                        ? 'Загрузка задач из Todoist...'
+                        : 'Loading Todoist tasks...'}
+                    </span>
                   </div>
                 ) : visibleTasks.length === 0 ? (
                   <div className="py-12 text-center text-xs text-slate-400">
@@ -473,7 +500,7 @@ export function TasksWorkspace({
                             <button
                               type="button"
                               onClick={() => handleToggleTask(task)}
-                              title="Завершить задачу"
+                              title={language === 'ru' ? 'Завершить задачу' : 'Complete task'}
                               className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                                 PRIORITY_COLORS[task.priority] || PRIORITY_COLORS[1]
                               } hover:bg-blue-600 hover:border-blue-600 hover:text-white`}
@@ -624,7 +651,7 @@ export function TasksWorkspace({
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                             <div className="md:col-span-2">
                               <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                                Название задачи
+                                {language === 'ru' ? 'Название задачи' : 'Task title'}
                               </label>
                               <input
                                 type="text"
@@ -640,7 +667,7 @@ export function TasksWorkspace({
                             </div>
                             <div className="md:col-span-2">
                               <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                                Описание
+                                {language === 'ru' ? 'Описание' : 'Description'}
                               </label>
                               <textarea
                                 rows={2}
@@ -656,7 +683,7 @@ export function TasksWorkspace({
                             </div>
                             <div>
                               <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                                Проект Todoist
+                                {language === 'ru' ? 'Проект Todoist' : 'Todoist project'}
                               </label>
                               <select
                                 value={edit.projectId}
@@ -682,7 +709,7 @@ export function TasksWorkspace({
                             <div className="grid grid-cols-2 gap-2">
                               <div>
                                 <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                                  Приоритет
+                                  {language === 'ru' ? 'Приоритет' : 'Priority'}
                                 </label>
                                 <select
                                   value={edit.priority}
@@ -705,7 +732,7 @@ export function TasksWorkspace({
                               </div>
                               <div>
                                 <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                                  Срок
+                                  {language === 'ru' ? 'Срок' : 'Due date'}
                                 </label>
                                 <input
                                   type="date"
@@ -748,7 +775,13 @@ export function TasksWorkspace({
                             : 'text-slate-400'
                         }`}
                       >
-                        {item.status === 'created' ? 'Создано в Todoist' : 'Отклонено'}
+                        {item.status === 'created'
+                          ? language === 'ru'
+                            ? 'Создано в Todoist'
+                            : 'Created in Todoist'
+                          : language === 'ru'
+                            ? 'Отклонено'
+                            : 'Dismissed'}
                       </span>
                     </div>
                   ))}

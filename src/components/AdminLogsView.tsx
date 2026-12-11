@@ -365,7 +365,7 @@ export function AdminLogsView({
             <h1 className="font-display font-semibold text-base text-slate-900 dark:text-slate-100">
               {isRu
                 ? 'Админка: Журнал решений и расходов'
-                : 'Admin: Decision & Cost Log'}
+                : 'Admin: Decision & cost log'}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {isRu
@@ -411,11 +411,11 @@ export function AdminLogsView({
             {isRu ? 'Потрачено токенов' : 'Tokens used'}
           </div>
           <div className="font-mono tabular-nums text-xl font-semibold text-blue-600 dark:text-blue-400 mt-1">
-            {totals.tokens.toLocaleString('ru-RU')}
+            {totals.tokens.toLocaleString(isRu ? 'ru-RU' : 'en-US')}
           </div>
           <div className="font-mono tabular-nums text-[11px] text-slate-400 mt-0.5">
-            {isRu ? 'вход' : 'in'} {totals.promptTokens.toLocaleString('ru-RU')} /{' '}
-            {isRu ? 'выход' : 'out'} {totals.completionTokens.toLocaleString('ru-RU')}
+            {isRu ? 'вход' : 'in'} {totals.promptTokens.toLocaleString(isRu ? 'ru-RU' : 'en-US')} /{' '}
+            {isRu ? 'выход' : 'out'} {totals.completionTokens.toLocaleString(isRu ? 'ru-RU' : 'en-US')}
           </div>
         </div>
 
@@ -566,7 +566,7 @@ export function AdminLogsView({
                     onClick={() => handleSort('timestamp')}
                     className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap"
                   >
-                    <span>{isRu ? 'Дата и время' : 'Date & Time'}</span>
+                    <span>{isRu ? 'Дата и время' : 'Date & time'}</span>
                     {renderSortIcon('timestamp')}
                   </button>
                 </th>
@@ -606,7 +606,7 @@ export function AdminLogsView({
                     onClick={() => handleSort('actionType')}
                     className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap"
                   >
-                    <span>{isRu ? 'Решение и действие' : 'Decision & Action'}</span>
+                    <span>{isRu ? 'Решение и действие' : 'Decision & action'}</span>
                     {renderSortIcon('actionType')}
                   </button>
                 </th>
@@ -693,7 +693,7 @@ export function AdminLogsView({
                         className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
                       >
                         <td className="px-3.5 py-2.5 font-mono tabular-nums text-[11px] text-slate-500 whitespace-nowrap">
-                          {new Date(entry.timestamp).toLocaleString('ru-RU', {
+                          {new Date(entry.timestamp).toLocaleString(isRu ? 'ru-RU' : 'en-US', {
                             day: '2-digit',
                             month: '2-digit',
                             year: '2-digit',
@@ -727,7 +727,7 @@ export function AdminLogsView({
                           {entry.toolsCalledRu.join(', ')}
                         </td>
                         <td className="px-3.5 py-2.5 font-mono tabular-nums text-right text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                          {entry.totalTokens.toLocaleString('ru-RU')}
+                          {entry.totalTokens.toLocaleString(isRu ? 'ru-RU' : 'en-US')}
                         </td>
                         <td className="px-3.5 py-2.5 font-mono tabular-nums text-right text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           {formatSec(entry.durationSec)} {isRu ? 'с' : 's'}
@@ -771,7 +771,7 @@ export function AdminLogsView({
                               <span className="font-semibold">
                                 {isRu
                                   ? 'Логика решения (Decision Log): '
-                                  : 'Decision Reasoning: '}
+                                  : 'Decision reasoning: '}
                               </span>
                               {entry.reasoningSummary}
                             </div>
