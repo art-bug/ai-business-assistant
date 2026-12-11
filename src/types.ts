@@ -3,7 +3,17 @@ export type ThemeMode = 'light' | 'dark';
 export type ToolContextId = 'tasks' | 'calendar' | 'documents' | 'meetings' | 'telegram';
 export type ActiveViewMode = 'workspace' | 'admin' | 'settings';
 export type LeftTab = 'chats' | 'tools';
-export type ApiProviderId = 'openai' | 'google' | 'custom';
+export type ApiProviderId =
+  | 'openai'
+  | 'google'
+  | 'anthropic'
+  | 'deepseek'
+  | 'xai'
+  | 'qwen'
+  | 'mistral'
+  | 'openrouter'
+  | 'routerai'
+  | 'custom';
 export type ModelProviderId =
   | 'openai'
   | 'google'
@@ -11,6 +21,7 @@ export type ModelProviderId =
   | 'deepseek'
   | 'xai'
   | 'qwen'
+  | 'mistral'
   | 'other';
 export type DialogModelId = string;
 export type EchoCheckModelId = string;

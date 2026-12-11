@@ -61,7 +61,7 @@ export function SettingsView({
   const [openaiCheckModel, setOpenaiCheckModel] = useState<EchoCheckModelId>(
     isEchoCheckModelId(settings.openaiCheckModel)
       ? settings.openaiCheckModel
-      : 'gpt-6-luna',
+      : 'gpt-6.2-luna',
   );
   const [mcpServerUrl, setMcpServerUrl] = useState(
     settings.openaiMcpServerUrl || '',
@@ -112,8 +112,8 @@ export function SettingsView({
   }, [echoCheckOptions]);
 
   const providerSummaryLabel = useMemo(() => {
-    if (selectedProvider === 'openai') return 'OpenAI';
-    if (selectedProvider === 'google') return 'Google';
+    const matched = API_PROVIDER_PRESETS.find((p) => p.id === selectedProvider);
+    if (matched) return matched.label;
     try {
       const host = new URL(openaiBaseUrl.trim()).hostname;
       return host || (language === 'ru' ? 'Свой шлюз' : 'Custom gateway');
@@ -162,29 +162,37 @@ export function SettingsView({
     const nextBaseUrl = settings.openaiBaseUrl || DEFAULT_OPENAI_BASE_URL;
     setOpenaiBaseUrl(nextBaseUrl);
     setSelectedProvider(detectApiProvider(nextBaseUrl));
+  }, [settings.openaiBaseUrl]);
+
+  useEffect(() => {
     setOpenaiCheckModel(
       isEchoCheckModelId(settings.openaiCheckModel)
         ? settings.openaiCheckModel
-        : 'gpt-6-luna',
+        : 'gpt-6.2-luna',
     );
+  }, [settings.openaiCheckModel]);
+
+  useEffect(() => {
     setMcpServerUrl(settings.openaiMcpServerUrl || '');
+  }, [settings.openaiMcpServerUrl]);
+
+  useEffect(() => {
     setSttProvider(
       settings.sttProvider === 'openai_whisper' ? 'openai_whisper' : 'nemotron',
     );
+  }, [settings.sttProvider]);
+
+  useEffect(() => {
     if (settings.telegramBotName !== undefined) {
       setTelegramBotName(settings.telegramBotName || '');
     }
+  }, [settings.telegramBotName]);
+
+  useEffect(() => {
     if (settings.nemotronStatus) {
       setNemotronStatus(settings.nemotronStatus);
     }
-  }, [
-    settings.openaiBaseUrl,
-    settings.openaiCheckModel,
-    settings.openaiMcpServerUrl,
-    settings.sttProvider,
-    settings.telegramBotName,
-    settings.nemotronStatus,
-  ]);
+  }, [settings.nemotronStatus]);
 
   useEffect(() => {
     let cancelled = false;
@@ -313,9 +321,8 @@ export function SettingsView({
     const preset = API_PROVIDER_PRESETS.find((p) => p.id === nextProvider);
     if (preset) {
       setOpenaiBaseUrl(preset.baseUrl);
-      const nextEchoList = getEchoCheckModels(preset.baseUrl);
       const nextDefault = getDefaultEchoCheckModelId(preset.baseUrl);
-      if (!nextEchoList.some((m) => m.id === openaiCheckModel) && nextDefault) {
+      if (nextDefault) {
         setOpenaiCheckModel(nextDefault);
         setUseCustomCheckModel(false);
       }
@@ -714,7 +721,7 @@ export function SettingsView({
   return (
     <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
       {/* Header */}
-      <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-4 shrink-0">
+      <div className="px-6 py-4 border-b border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -741,16 +748,16 @@ export function SettingsView({
       <div className="flex-1 overflow-y-auto p-6">
         <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
           {/* LEFT COLUMN: Доступы */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-6">
-            <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+          <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-6">
+            <div className="flex items-center gap-2 border-b border-slate-300 dark:border-slate-600 pb-3">
               <KeyRound className="w-4 h-4 text-blue-600" />
               <h2 className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100">
-                {language === 'ru' ? 'Доступы' : 'Access Credentials'}
+                {language === 'ru' ? 'Доступы' : 'Access credentials'}
               </h2>
             </div>
 
             {/* 1. OpenAI / API Token + Echo Check Model + Base URL + MCP */}
-            <div className="space-y-3 pb-5 border-b border-slate-100 dark:border-slate-800">
+            <div className="space-y-3 pb-5 border-b border-slate-300 dark:border-slate-600">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                   {language === 'ru' ? 'Токен OpenAI / API' : 'OpenAI / API token'}
@@ -855,7 +862,7 @@ export function SettingsView({
               </div>
 
               {/* Outer Collapsible Expand: Provider & Base URL (+ Nested MCP Expand) */}
-              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 overflow-hidden">
+              <div className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/50 overflow-hidden">
                 <button
                   type="button"
                   data-testid="base-url-expand-toggle"
@@ -879,7 +886,7 @@ export function SettingsView({
                 </button>
 
                 {baseUrlExpandOpen && (
-                  <div className="px-3 pb-3 pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
+                  <div className="px-3 pb-3 pt-2 border-t border-slate-300 dark:border-slate-700 space-y-3">
                     <div>
                       <label
                         htmlFor="api-provider-select"
@@ -898,7 +905,11 @@ export function SettingsView({
                       >
                         {API_PROVIDER_PRESETS.map((preset) => (
                           <option key={preset.id} value={preset.id}>
-                            {preset.label}
+                            {preset.id === 'openai'
+                              ? language === 'ru'
+                                ? `${preset.label} (по умолчанию)`
+                                : `${preset.label} (default)`
+                              : preset.label}
                           </option>
                         ))}
                         <option value="custom">
@@ -929,18 +940,14 @@ export function SettingsView({
                         className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
                       />
                       <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">
-                        {selectedProvider === 'custom'
-                          ? language === 'ru'
-                            ? 'Для шлюза в чатах автоматически отобразятся все доступные в нём чат-модели.'
-                            : 'Chats will automatically show all chat-capable models available in this gateway.'
-                          : language === 'ru'
-                            ? 'Можно выбрать провайдера выше или ввести адрес собственного OpenAI-совместимого шлюза.'
-                            : 'Pick a provider above or type a custom OpenAI-compatible gateway URL.'}
+                        {language === 'ru'
+                          ? 'Выберите провайдера или введите любой OpenAI-совместимый URL — в чатах отобразятся все актуальные модели без ограничений.'
+                          : 'Pick a provider or enter any OpenAI-compatible URL — chats will show all fresh models without restrictions.'}
                       </p>
                     </div>
 
                     {/* Nested Inner Collapsible Expand: MCP Server & Bearer Token */}
-                    <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800">
+                    <div className="pt-2 border-t border-slate-300 dark:border-slate-700">
                       <button
                         type="button"
                         data-testid="mcp-expand-toggle"
@@ -1063,7 +1070,7 @@ export function SettingsView({
             </div>
 
             {/* 2. Todoist Token + Save + Verify */}
-            <div className="space-y-2.5 pb-5 border-b border-slate-100 dark:border-slate-800">
+            <div className="space-y-2.5 pb-5 border-b border-slate-300 dark:border-slate-600">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                   {language === 'ru' ? 'Токен Todoist' : 'Todoist token'}
@@ -1133,7 +1140,7 @@ export function SettingsView({
             </div>
 
             {/* 3. Telegram Bot Name & Token */}
-            <div className="space-y-2.5 pb-5 border-b border-slate-100 dark:border-slate-800">
+            <div className="space-y-2.5 pb-5 border-b border-slate-300 dark:border-slate-600">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                   {language === 'ru' ? 'Telegram-бот' : 'Telegram bot'}
@@ -1336,8 +1343,8 @@ export function SettingsView({
           </div>
 
           {/* RIGHT COLUMN: Серверная речь (STT) и интеграции */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-5">
-            <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+          <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 space-y-5">
+            <div className="flex items-center gap-2 border-b border-slate-300 dark:border-slate-600 pb-3">
               <AudioLines className="w-4 h-4 text-blue-600" />
               <h2 className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100">
                 {language === 'ru'
@@ -1571,7 +1578,7 @@ export function SettingsView({
               )}
             </div>
 
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
+            <div className="pt-4 border-t border-slate-300 dark:border-slate-600 space-y-2">
               <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                 {language === 'ru'
                   ? 'Callback URL для Google Cloud Console'
@@ -1618,7 +1625,7 @@ export function SettingsView({
               </a>
             </div>
 
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-3 text-xs">
+            <div className="pt-4 border-t border-slate-300 dark:border-slate-600 grid grid-cols-2 gap-3 text-xs">
               <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                 <div className="text-slate-400">
                   {language === 'ru' ? 'Конвертация цен' : 'Currency conversion'}

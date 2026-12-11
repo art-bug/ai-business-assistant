@@ -804,8 +804,8 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
   const db: WorkspaceDatabase = {
     settings: {
       openaiBaseUrl: process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1',
-      openaiModel: 'gpt-6-luna',
-      openaiCheckModel: 'gpt-6-luna',
+      openaiModel: 'gpt-6.2-luna',
+      openaiCheckModel: 'gpt-6.2-luna',
       reasoningEffort: 'medium',
       sttProvider: 'nemotron',
       sttOpenaiVerified: false,
