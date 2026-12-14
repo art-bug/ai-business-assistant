@@ -9,11 +9,11 @@ import {
   Plus,
   Send,
   Settings,
-  Trash2,
   Users,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { I18N } from '../i18n';
+import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import type {
   ActiveViewMode,
   ChatSession,
@@ -212,7 +212,7 @@ export function LeftSidebar({
                   {isMenuOpen && (
                     <div
                       ref={menuRef}
-                      className="absolute right-1 top-9 z-30 w-36 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg py-1"
+                      className="absolute right-1 top-9 z-30 w-44 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg py-1"
                     >
                       <button
                         type="button"
@@ -226,17 +226,15 @@ export function LeftSidebar({
                         <Pencil className="w-3.5 h-3.5 text-blue-600" />
                         <span>{t.rename}</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
+                      <ConfirmDeleteButton
+                        language={language}
+                        variant="menu-item"
+                        label={t.delete}
+                        onConfirm={() => {
                           setMenuChatId(null);
                           onDeleteChat(chat.id);
                         }}
-                        className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>{t.delete}</span>
-                      </button>
+                      />
                     </div>
                   )}
                 </div>

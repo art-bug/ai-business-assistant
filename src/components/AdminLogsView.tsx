@@ -8,10 +8,10 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  Trash2,
 } from 'lucide-react';
 import { Fragment, useMemo, useState } from 'react';
 import { formatDurationSec, formatRub } from '../i18n';
+import { ConfirmDeleteButton } from './ConfirmDeleteButton';
 import {
   DIALOG_MODELS,
   getDialogModelLabel,
@@ -384,14 +384,13 @@ export function AdminLogsView({
             <RefreshCw className="w-3.5 h-3.5" />
             <span>{isRu ? 'Обновить' : 'Refresh'}</span>
           </button>
-          <button
-            type="button"
-            onClick={onClearLogs}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>{isRu ? 'Очистить' : 'Clear'}</span>
-          </button>
+          <ConfirmDeleteButton
+            language={language}
+            variant="button"
+            label={isRu ? 'Очистить' : 'Clear'}
+            confirmLabel={isRu ? 'Подтвердить?' : 'Confirm?'}
+            onConfirm={onClearLogs}
+          />
         </div>
       </div>
 

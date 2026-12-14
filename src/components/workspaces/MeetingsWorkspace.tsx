@@ -8,11 +8,11 @@ import {
   FolderDown,
   Loader2,
   Play,
-  Trash2,
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { formatChunkCount, localizeDurationLabel } from '../../i18n';
+import { ConfirmDeleteButton } from '../ConfirmDeleteButton';
 import type { ChatMessage, Language, MeetingItem, SuggestedTask } from '../../types';
 
 interface SampleFileEntry {
@@ -382,16 +382,12 @@ export function MeetingsWorkspace({
                         {mtg.title}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteMeeting(mtg.id);
-                      }}
-                      className="p-0.5 text-slate-400 hover:text-red-600 opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <ConfirmDeleteButton
+                      language={language}
+                      variant="icon"
+                      revealOnGroupHover
+                      onConfirm={() => handleDeleteMeeting(mtg.id)}
+                    />
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-1.5 font-mono">
                     <span>

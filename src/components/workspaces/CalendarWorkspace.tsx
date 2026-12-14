@@ -8,13 +8,13 @@ import {
   Plus,
   RefreshCw,
   Settings,
-  Trash2,
   Users,
   Video,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { I18N } from '../../i18n';
+import { ConfirmDeleteButton } from '../ConfirmDeleteButton';
 import type { CalendarEvent, Language } from '../../types';
 
 interface CalendarWorkspaceProps {
@@ -486,14 +486,13 @@ export function CalendarWorkspace({
             </div>
 
             <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => handleDeleteEvent(selectedEvent.id)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>{language === 'ru' ? 'Удалить' : 'Delete'}</span>
-              </button>
+              <ConfirmDeleteButton
+                language={language}
+                variant="button"
+                label={language === 'ru' ? 'Удалить' : 'Delete'}
+                className="text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                onConfirm={() => handleDeleteEvent(selectedEvent.id)}
+              />
               {selectedEvent.htmlLink && (
                 <a
                   href={selectedEvent.htmlLink}

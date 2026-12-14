@@ -12,11 +12,11 @@ import {
   RefreshCw,
   Save,
   Search,
-  Trash2,
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { formatChunkCount } from '../../i18n';
+import { ConfirmDeleteButton } from '../ConfirmDeleteButton';
 import type { DocumentItem, Language, RagSearchHit } from '../../types';
 
 interface SampleFileEntry {
@@ -793,16 +793,12 @@ export function DocumentsWorkspace({
                           {doc.title}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteDoc(doc.id);
-                        }}
-                        className="p-0.5 text-slate-400 hover:text-red-600 opacity-0 group-hover:opacity-100 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <ConfirmDeleteButton
+                        language={language}
+                        variant="icon"
+                        revealOnGroupHover
+                        onConfirm={() => handleDeleteDoc(doc.id)}
+                      />
                     </div>
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-400 mt-1">
                       <span>{SOURCE_LABELS[doc.sourceType][language]}</span>

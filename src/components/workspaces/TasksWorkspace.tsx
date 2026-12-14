@@ -9,11 +9,11 @@ import {
   Plus,
   RefreshCw,
   Settings,
-  Trash2,
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { I18N } from '../../i18n';
+import { ConfirmDeleteButton } from '../ConfirmDeleteButton';
 import type {
   Language,
   SuggestedTask,
@@ -531,13 +531,13 @@ export function TasksWorkspace({
                             </div>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteTask(task.id)}
-                            className="p-1.5 rounded-md text-slate-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <ConfirmDeleteButton
+                            language={language}
+                            variant="icon"
+                            revealOnGroupHover
+                            className="p-1.5"
+                            onConfirm={() => handleDeleteTask(task.id)}
+                          />
                         </div>
                       );
                     })}
