@@ -23,7 +23,11 @@ export const I18N = {
     transcribing: 'Расшифровка речи на сервере...',
     reasoningTitle: 'Рассуждения агента',
     tokensUnit: 'ток.',
+    msUnit: 'мс',
     secUnit: 'с',
+    minUnit: 'мин',
+    hourUnit: 'ч',
+    dayUnit: 'д',
     send: 'Отправить',
     micStart: 'Голосовой ввод',
     micStop: 'Остановить запись',
@@ -62,7 +66,11 @@ export const I18N = {
     transcribing: 'Transcribing audio on server...',
     reasoningTitle: 'Agent reasoning',
     tokensUnit: 'tok',
+    msUnit: 'ms',
     secUnit: 's',
+    minUnit: 'min',
+    hourUnit: 'hr',
+    dayUnit: 'd',
     send: 'Send',
     micStart: 'Voice dictation',
     micStop: 'Stop recording',
@@ -88,3 +96,115 @@ export function formatRub(val: number): string {
 export function formatSec(val: number): string {
   return val.toFixed(1);
 }
+
+export function formatDurationSec(
+  seconds: number,
+  language: Language,
+  subMinuteDecimals = 1,
+): string {
+  const t = I18N[language];
+  const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+
+  if (safe < 60) {
+    const numStr =
+      subMinuteDecimals > 0 ? safe.toFixed(subMinuteDecimals) : String(Math.round(safe));
+    return `${numStr} ${t.secUnit}`;
+  }
+
+  if (safe < 3600) {
+    let mins = Math.floor(safe / 60);
+    let remSec = Math.round(safe % 60);
+    if (remSec === 60) {
+      mins += 1;
+      remSec = 0;
+    }
+    return remSec > 0
+      ? `${mins} ${t.minUnit} ${remSec} ${t.secUnit}`
+      : `${mins} ${t.minUnit}`;
+  }
+
+  if (safe < 86400) {
+    let hrs = Math.floor(safe / 3600);
+    let remMins = Math.round((safe % 3600) / 60);
+    if (remMins === 60) {
+      hrs += 1;
+      remMins = 0;
+    }
+    return remMins > 0
+      ? `${hrs} ${t.hourUnit} ${remMins} ${t.minUnit}`
+      : `${hrs} ${t.hourUnit}`;
+  }
+
+  let days = Math.floor(safe / 86400);
+  let remHrs = Math.round((safe % 86400) / 3600);
+  if (remHrs === 24) {
+    days += 1;
+    remHrs = 0;
+  }
+  return remHrs > 0
+    ? `${days} ${t.dayUnit} ${remHrs} ${t.hourUnit}`
+    : `${days} ${t.dayUnit}`;
+}
+
+export function localizeDurationLabel(rawLabel: string, language: Language): string {
+  const trimmed = (rawLabel || '').trim();
+  if (!trimmed) return '';
+
+  if (language === 'en') {
+    return trimmed
+      .replace(/(^|[\s([{"'«])Транскрипт(?=$|[\s).,!?:;"'»\]])/gi, '$1Transcript')
+      .replace(/(\d+(?:[.,]\d+)?)\s*(?:мс|ms)\.?(?=$|[\s,.;:!?()\-])/gi, '$1 ms')
+      .replace(
+        /(\d+(?:[.,]\d+)?)\s*(?:сек(?:унд[ауы]?|\.)?|с\.?|seconds?|secs?|s\.?)(?=$|[\s,.;:!?()\-])/gi,
+        '$1 sec',
+      )
+      .replace(
+        /(\d+(?:[.,]\d+)?)\s*(?:мин(?:ут[ауы]?|\.)?|minutes?|mins?|m\.?)(?=$|[\s,.;:!?()\-])/gi,
+        '$1 min',
+      )
+      .replace(
+        /(\d+(?:[.,]\d+)?)\s*(?:ч(?:ас(?:а|ов)?|\.)?|hours?|hrs?|h\.?)(?=$|[\s,.;:!?()\-])/gi,
+        '$1 hr',
+      )
+      .replace(
+        /(\d+(?:[.,]\d+)?)\s*(?:дн(?:ей|я|\.)?|день|д\.?|days?|d\.?)(?=$|[\s,.;:!?()\-])/gi,
+        '$1 d',
+      );
+  }
+
+  return trimmed
+    .replace(/(^|[\s([{"'«])Transcript(?=$|[\s).,!?:;"'»\]])/gi, '$1Транскрипт')
+    .replace(/(\d+(?:[.,]\d+)?)\s*(?:ms|мс)\.?(?=$|[\s,.;:!?()\-])/gi, '$1 мс')
+    .replace(
+      /(\d+(?:[.,]\d+)?)\s*(?:seconds?|secs?|s\.?|сек(?:унд[ауы]?|\.)?|с\.?)(?=$|[\s,.;:!?()\-])/gi,
+      '$1 сек',
+    )
+    .replace(
+      /(\d+(?:[.,]\d+)?)\s*(?:minutes?|mins?|m\.?|мин(?:ут[ауы]?|\.)?)(?=$|[\s,.;:!?()\-])/gi,
+      '$1 мин',
+    )
+    .replace(
+      /(\d+(?:[.,]\d+)?)\s*(?:hours?|hrs?|h\.?|ч(?:ас(?:а|ов)?|\.)?)(?=$|[\s,.;:!?()\-])/gi,
+      '$1 ч',
+    )
+    .replace(
+      /(\d+(?:[.,]\d+)?)\s*(?:days?|d\.?|дн(?:ей|я|\.)?|день|д\.?)(?=$|[\s,.;:!?()\-])/gi,
+      '$1 дн',
+    );
+}
+
+export function formatChunkCount(count: number, language: Language): string {
+  const safe = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  if (language === 'en') {
+    return safe === 1 ? '1 chunk' : `${safe} chunks`;
+  }
+  const mod100 = safe % 100;
+  const mod10 = safe % 10;
+  if (mod100 >= 11 && mod100 <= 14) {
+    return `${safe} чанков`;
+  }
+  if (mod10 === 1) return `${safe} чанк`;
+  if (mod10 >= 2 && mod10 <= 4) return `${safe} чанка`;
+  return `${safe} чанков`;
+}
+

@@ -281,7 +281,8 @@ export default function App() {
         const clamped = Math.max(12, Math.min(30, xPct));
         setLeftWidthPct(Number(clamped.toFixed(2)));
       } else if (draggingDivider.current === 'center') {
-        const nextCenter = xPct - leftWidthPct;
+        const effectiveLeftPct = leftCollapsed ? 0 : leftWidthPct;
+        const nextCenter = xPct - effectiveLeftPct;
         const clamped = Math.max(15, Math.min(42, nextCenter));
         setCenterWidthPct(Number(clamped.toFixed(2)));
       }
@@ -304,7 +305,7 @@ export default function App() {
       window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('blur', onPointerUp);
     };
-  }, [leftWidthPct]);
+  }, [leftWidthPct, leftCollapsed]);
 
   const startDrag = (which: 'left' | 'center') => {
     if (which === 'left' && leftCollapsed) return;

@@ -12,6 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { formatChunkCount, localizeDurationLabel } from '../../i18n';
 import type { ChatMessage, Language, MeetingItem, SuggestedTask } from '../../types';
 
 interface SampleFileEntry {
@@ -181,11 +182,11 @@ export function MeetingsWorkspace({
   };
 
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-white dark:bg-slate-900">
+    <div className="@container h-full min-w-0 flex flex-col overflow-hidden bg-white dark:bg-slate-900">
       {/* Top Upload Button + Persistent Drag-and-Drop Dropzone */}
-      <div className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-3 shrink-0">
-        <div className="flex items-center justify-between gap-3">
-          <div>
+      <div className="p-3 @[540px]:p-4 border-b border-slate-200 dark:border-slate-800 space-y-3 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
             <h2 className="font-display font-semibold text-sm text-slate-900 dark:text-slate-100">
               {language === 'ru' ? 'Совещания и расшифровки' : 'Meetings & transcripts'}
             </h2>
@@ -290,7 +291,7 @@ export function MeetingsWorkspace({
                   return (
                     <div
                       key={sample.name}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                      className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <FileAudio className="w-3.5 h-3.5 text-orange-600 shrink-0" />
@@ -348,9 +349,9 @@ export function MeetingsWorkspace({
       </div>
 
       {/* 2-pane split (List + Detail = 4th visual column on screen) */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex flex-col @[540px]:flex-row overflow-hidden min-h-0">
         {/* Column 3: Meetings List */}
-        <div className="w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 overflow-y-auto p-3 space-y-1.5">
+        <div className="w-full @[540px]:w-52 @[700px]:w-64 max-h-44 @[540px]:max-h-none shrink-0 border-b @[540px]:border-b-0 @[540px]:border-r border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 overflow-y-auto p-3 space-y-1.5">
           {meetings.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-400">
               {language === 'ru' ? 'Список совещаний пуст' : 'No meetings yet'}
@@ -403,7 +404,7 @@ export function MeetingsWorkspace({
                       )}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span>{mtg.durationLabel}</span>
+                    <span>{localizeDurationLabel(mtg.durationLabel, language)}</span>
                   </div>
                 </div>
               );
@@ -412,7 +413,7 @@ export function MeetingsWorkspace({
         </div>
 
         {/* Column 4: Selected Meeting Summary & Transcript */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 min-w-0 overflow-y-auto p-3 @[540px]:p-5 space-y-5">
           {selectedMeeting ? (
             <>
               <div className="border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -434,13 +435,12 @@ export function MeetingsWorkspace({
                     )}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span>{selectedMeeting.durationLabel}</span>
+                  <span>{localizeDurationLabel(selectedMeeting.durationLabel, language)}</span>
                   <span aria-hidden="true">·</span>
                   <span>{selectedMeeting.fileName}</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono">
-                    {selectedMeeting.chunkCount}{' '}
-                    {language === 'ru' ? 'RAG чанков' : 'RAG chunks'}
+                    RAG: {formatChunkCount(selectedMeeting.chunkCount, language)}
                   </span>
                 </div>
               </div>

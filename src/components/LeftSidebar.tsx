@@ -106,12 +106,12 @@ export function LeftSidebar({
       }`}
     >
       <div
-        className={`flex-1 min-h-0 flex flex-col min-w-[200px] transition-opacity duration-200 ${
-          collapsed ? 'opacity-0' : 'opacity-100'
+        className={`@container flex-1 min-h-0 flex flex-col transition-opacity duration-200 ${
+          collapsed ? 'min-w-[180px] opacity-0' : 'w-full min-w-0 opacity-100'
         }`}
       >
       {/* 2 Tabs: Chats | Tools */}
-      <div className="shrink-0 px-2.5 pt-3 pb-2 border-b border-slate-200 dark:border-slate-800">
+      <div className="shrink-0 px-2 pt-3 pb-2 border-b border-slate-200 dark:border-slate-800">
         <div
           role="tablist"
           aria-label="Sidebar tabs"
@@ -153,7 +153,7 @@ export function LeftSidebar({
       </div>
 
       {/* Tab Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5">
+      <div className="flex-1 min-h-0 overflow-y-auto px-2 @[190px]:px-3 py-2.5">
         {leftTab === 'chats' ? (
           <div className="space-y-1.5">
             {generalChats.map((chat) => {
@@ -274,25 +274,25 @@ export function LeftSidebar({
       </div>
 
       {/* Bottom Actions: New Chat (in Chats tab) + Admin & Settings */}
-      <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2 shrink-0 bg-white dark:bg-slate-900">
+      <div className="p-2 @[190px]:p-3 border-t border-slate-200 dark:border-slate-800 space-y-2 shrink-0 bg-white dark:bg-slate-900">
         {leftTab === 'chats' && (
           <button
             type="button"
             onClick={onCreateChat}
-            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-dashed border-blue-500/50 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-xs font-medium transition-colors cursor-pointer"
+            className="w-full min-w-0 flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg border border-dashed border-blue-500/50 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-xs font-medium transition-colors cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{t.newChat}</span>
+            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{t.newChat}</span>
           </button>
         )}
 
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-1 @[185px]:grid-cols-2 gap-1.5">
           <button
             type="button"
             onClick={() =>
               onViewModeChange(viewMode === 'admin' ? 'workspace' : 'admin')
             }
-            className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium text-center transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-w-0 flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg text-xs font-medium text-center transition-colors whitespace-nowrap cursor-pointer ${
               viewMode === 'admin'
                 ? 'bg-orange-600 text-white'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-700'
@@ -307,7 +307,7 @@ export function LeftSidebar({
             onClick={() =>
               onViewModeChange(viewMode === 'settings' ? 'workspace' : 'settings')
             }
-            className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium text-center transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-w-0 flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg text-xs font-medium text-center transition-colors whitespace-nowrap cursor-pointer ${
               viewMode === 'settings'
                 ? 'bg-blue-600 text-white'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-700'

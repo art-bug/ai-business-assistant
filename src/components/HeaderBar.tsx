@@ -45,7 +45,7 @@ export function HeaderBar({
   const isCallOn = callState !== 'idle';
 
   return (
-    <header className="h-12 shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 flex items-center justify-between gap-8">
+    <header className="h-12 shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 flex items-center justify-between gap-3 sm:gap-6 min-w-0">
       <div className="flex items-center gap-3 min-w-0">
         <span className="font-display font-semibold text-base tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
           {t.appName}

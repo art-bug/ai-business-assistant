@@ -790,7 +790,7 @@ export function SettingsView({
                 </label>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="password"
                   value={openaiToken}
@@ -804,7 +804,7 @@ export function SettingsView({
                         ? 'Введите API-токен...'
                         : 'Enter API token...'
                   }
-                  className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
+                  className="flex-1 min-w-[140px] px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
                 />
                 <button
                   type="button"
@@ -1071,7 +1071,7 @@ export function SettingsView({
                 </label>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="password"
                   value={todoistToken}
@@ -1085,7 +1085,7 @@ export function SettingsView({
                         ? 'Введите API token Todoist...'
                         : 'Enter Todoist API token...'
                   }
-                  className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
+                  className="flex-1 min-w-[140px] px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
                 />
                 <button
                   type="button"
@@ -1175,7 +1175,7 @@ export function SettingsView({
                 >
                   {language === 'ru' ? 'Токен Telegram-бота' : 'Telegram bot token'}
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <input
                     id="telegram-bot-token"
                     data-testid="telegram-bot-token-input"
@@ -1189,7 +1189,7 @@ export function SettingsView({
                           : '•••••••••••• (enter a new token to replace)'
                         : '123456789:ABCdef...'
                     }
-                    className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
+                    className="flex-1 min-w-[140px] px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
                   />
                   <button
                     type="button"
@@ -1417,7 +1417,7 @@ export function SettingsView({
                       : 'OpenAI token (for Whisper)'}
                   </label>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <input
                       id="stt-whisper-token"
                       data-testid="stt-whisper-token"
@@ -1433,7 +1433,7 @@ export function SettingsView({
                             ? 'Введите токен OpenAI (sk-...)'
                             : 'Enter OpenAI token (sk-...)'
                       }
-                      className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
+                      className="flex-1 min-w-[140px] px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
                     />
                     <button
                       type="button"
@@ -1644,8 +1644,8 @@ export function SettingsView({
                   ? 'Добавьте этот адрес в разделе Authorized redirect URIs вашего OAuth 2.0 клиента в Google Cloud Console:'
                   : 'Add this address under Authorized redirect URIs of your OAuth 2.0 client in Google Cloud Console:'}
               </p>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate">
+              <div className="flex items-center gap-2 min-w-0">
+                <code className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate">
                   {settings.effectiveCallbackUrl}
                 </code>
                 <button

@@ -11,7 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Fragment, useMemo, useState } from 'react';
-import { formatRub, formatSec } from '../i18n';
+import { formatDurationSec, formatRub } from '../i18n';
 import {
   DIALOG_MODELS,
   getDialogModelLabel,
@@ -370,7 +370,7 @@ export function AdminLogsView({
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {isRu
                 ? 'Сквозной аудит действий агента, событий, времени (0.1 с) и затрат в ₽ (1 $ = 80 ₽)'
-                : 'Unified audit of agent decisions, events, latency (0.1s), and cost in RUB ($1 = 80 RUB)'}
+                : 'Unified audit of agent decisions, events, latency (0.1 s), and cost in RUB ($1 = 80 RUB)'}
             </p>
           </div>
         </div>
@@ -424,7 +424,7 @@ export function AdminLogsView({
             {isRu ? 'Суммарное время' : 'Total duration'}
           </div>
           <div className="font-mono tabular-nums text-xl font-semibold text-slate-900 dark:text-slate-100 mt-1">
-            {formatSec(totals.sec)} {isRu ? 'с' : 's'}
+            {formatDurationSec(totals.sec, language)}
           </div>
         </div>
 
@@ -730,7 +730,7 @@ export function AdminLogsView({
                           {entry.totalTokens.toLocaleString(isRu ? 'ru-RU' : 'en-US')}
                         </td>
                         <td className="px-3.5 py-2.5 font-mono tabular-nums text-right text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                          {formatSec(entry.durationSec)} {isRu ? 'с' : 's'}
+                          {formatDurationSec(entry.durationSec, language)}
                         </td>
                         <td className="px-3.5 py-2.5 font-mono tabular-nums text-right font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
                           {formatRub(entry.costRub)}

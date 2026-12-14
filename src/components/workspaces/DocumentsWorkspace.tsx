@@ -16,6 +16,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { formatChunkCount } from '../../i18n';
 import type { DocumentItem, Language, RagSearchHit } from '../../types';
 
 interface SampleFileEntry {
@@ -382,9 +383,9 @@ export function DocumentsWorkspace({
   };
 
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-white dark:bg-slate-900">
+    <div className="@container h-full min-w-0 flex flex-col overflow-hidden bg-white dark:bg-slate-900">
       {/* Top Toolbar */}
-      <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div className="px-4 @[540px]:px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -545,7 +546,7 @@ export function DocumentsWorkspace({
               ? 'Вставьте открытую на чтение ссылку Google Документа, Таблицы или Презентации'
               : 'Paste a public read-only link to a Google Doc, Sheet, or Slides deck'}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               type="url"
               required
@@ -556,7 +557,7 @@ export function DocumentsWorkspace({
                   ? 'https://docs.google.com/document/d/... или /spreadsheets/d/... или /presentation/d/...'
                   : 'https://docs.google.com/document/d/... or /spreadsheets/d/... or /presentation/d/...'
               }
-              className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+              className="flex-1 min-w-[140px] px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
             />
             <button
               type="submit"
@@ -680,8 +681,8 @@ export function DocumentsWorkspace({
               </div>
             </div>
 
-            <form onSubmit={handleRagSearch} className="flex items-center gap-2">
-              <div className="relative flex-1">
+            <form onSubmit={handleRagSearch} className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[160px]">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
@@ -761,9 +762,9 @@ export function DocumentsWorkspace({
           )}
         </div>
       ) : (
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 flex flex-col @[540px]:flex-row overflow-hidden min-h-0">
           {/* Documents List */}
-          <div className="w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 overflow-y-auto p-3 space-y-1.5">
+          <div className="w-full @[540px]:w-52 @[700px]:w-64 max-h-44 @[540px]:max-h-none shrink-0 border-b @[540px]:border-b-0 @[540px]:border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 overflow-y-auto p-3 space-y-1.5">
             {documents.length === 0 ? (
               <div className="py-8 text-center text-xs text-slate-400">
                 {language === 'ru' ? 'Нет документов' : 'No documents'}
@@ -803,11 +804,11 @@ export function DocumentsWorkspace({
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-1">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-400 mt-1">
                       <span>{SOURCE_LABELS[doc.sourceType][language]}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono">
-                        {doc.chunkCount} {language === 'ru' ? 'ч.' : 'ch.'}
+                        {formatChunkCount(doc.chunkCount, language)}
                       </span>
                     </div>
                   </div>
@@ -817,18 +818,18 @@ export function DocumentsWorkspace({
           </div>
 
           {/* Selected Document Viewer & Editor */}
-          <div className="flex-1 flex flex-col overflow-hidden p-5">
+          <div className="flex-1 min-w-0 flex flex-col overflow-hidden p-3 @[540px]:p-5">
             {selectedDoc ? (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
                   <input
                     type="text"
                     value={editTitle}
                     onChange={(e) => setEditTitle(e.target.value)}
-                    className="flex-1 min-w-[200px] font-display font-semibold text-base text-slate-900 dark:text-slate-100 bg-transparent outline-none border-b border-transparent focus:border-blue-500 pb-0.5"
+                    className="flex-1 min-w-[120px] font-display font-semibold text-base text-slate-900 dark:text-slate-100 bg-transparent outline-none border-b border-transparent focus:border-blue-500 pb-0.5"
                   />
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {selectedDoc.sourceUrl && (
                       <>
                         <a

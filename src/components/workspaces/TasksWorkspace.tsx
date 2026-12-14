@@ -276,10 +276,10 @@ export function TasksWorkspace({
       : tasks.filter((item) => item.project_id === selectedProjectId);
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
+    <div className="@container h-full min-w-0 flex flex-col overflow-hidden">
       {/* Top Workspace Tabs */}
-      <div className="px-6 pt-4 pb-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-4">
-        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+      <div className="px-4 @[540px]:px-6 pt-3 @[540px]:pt-4 pb-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 max-w-full">
           <button
             type="button"
             onClick={() => setActiveTab('all')}
@@ -341,9 +341,9 @@ export function TasksWorkspace({
               </button>
             </div>
           ) : (
-            <div className="h-full flex overflow-hidden">
+            <div className="h-full flex flex-col @[540px]:flex-row overflow-hidden min-h-0">
               {/* Todoist-style Projects column */}
-              <div className="w-52 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 overflow-y-auto space-y-1">
+              <div className="w-full @[540px]:w-44 @[700px]:w-52 max-h-40 @[540px]:max-h-none shrink-0 border-b @[540px]:border-b-0 @[540px]:border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 overflow-y-auto space-y-1">
                 <div className="text-[11px] font-medium text-slate-400 px-2 pb-1">
                   {language === 'ru' ? 'Проекты Todoist' : 'Todoist projects'}
                 </div>
@@ -387,7 +387,7 @@ export function TasksWorkspace({
               </div>
 
               {/* Tasks list & quick add */}
-              <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              <div className="flex-1 min-w-0 overflow-y-auto p-3 @[540px]:p-5 space-y-4">
                 {errorMsg && (
                   <div className="p-3 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
                     {errorMsg}
@@ -398,7 +398,7 @@ export function TasksWorkspace({
                   onSubmit={handleCreateTodoistTask}
                   className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-2.5"
                 >
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <input
                       type="text"
                       value={newTaskTitle}
@@ -408,7 +408,7 @@ export function TasksWorkspace({
                           ? 'Новая задача в Todoist...'
                           : 'New Todoist task...'
                       }
-                      className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500"
+                      className="flex-1 min-w-[140px] px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500"
                     />
                     <button
                       type="submit"
@@ -429,7 +429,7 @@ export function TasksWorkspace({
                       value={newTaskDesc}
                       onChange={(e) => setNewTaskDesc(e.target.value)}
                       placeholder={language === 'ru' ? 'Описание...' : 'Description...'}
-                      className="flex-1 min-w-[160px] px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 outline-none"
+                      className="flex-1 min-w-[120px] px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 outline-none"
                     />
                     <select
                       value={newTaskProject}
@@ -585,10 +585,10 @@ export function TasksWorkspace({
 
                   return (
                     <div key={item.id} className="p-3.5 space-y-2.5">
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
                         <div
                           onClick={() => openSuggestedExpand(item)}
-                          className="min-w-0 flex-1 cursor-pointer"
+                          className="min-w-[160px] flex-1 cursor-pointer"
                         >
                           <div className="flex items-center gap-2">
                             <span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">

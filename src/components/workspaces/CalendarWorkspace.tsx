@@ -210,10 +210,10 @@ export function CalendarWorkspace({
   }
 
   return (
-    <div className="h-full flex flex-col overflow-hidden relative bg-white dark:bg-slate-900">
+    <div className="@container h-full min-w-0 flex flex-col overflow-hidden relative bg-white dark:bg-slate-900">
       {/* Calendar Top Controls */}
-      <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-2.5">
+      <div className="px-4 @[540px]:px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setWeekStart(getStartOfWeek(new Date()))}
@@ -273,39 +273,41 @@ export function CalendarWorkspace({
         </div>
       )}
 
-      {/* Weekly Header Strip */}
-      <div className="grid grid-cols-[56px_repeat(7,1fr)] border-b border-slate-200 dark:border-slate-800 shrink-0 bg-slate-50/60 dark:bg-slate-950/40">
-        <div className="border-r border-slate-200 dark:border-slate-800" />
-        {weekDays.map((day) => {
-          const isToday = day.toDateString() === new Date().toDateString();
-          return (
-            <div
-              key={day.toISOString()}
-              className="py-2 px-2 text-center border-r last:border-r-0 border-slate-200 dark:border-slate-800"
-            >
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 uppercase">
-                {day.toLocaleDateString(locale, { weekday: 'short' })}
-              </div>
-              <div
-                className={`mt-0.5 inline-flex items-center justify-center w-7 h-7 rounded-full text-xs font-mono font-semibold ${
-                  isToday
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-800 dark:text-slate-200'
-                }`}
-              >
-                {day.getDate()}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      {/* Scrollable Week Grid Container */}
+      <div className="flex-1 min-h-0 overflow-auto">
+        <div className="min-w-[540px]">
+          {/* Weekly Header Strip */}
+          <div className="sticky top-0 z-20 grid grid-cols-[56px_repeat(7,1fr)] border-b border-slate-200 dark:border-slate-800 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-xs">
+            <div className="border-r border-slate-200 dark:border-slate-800" />
+            {weekDays.map((day) => {
+              const isToday = day.toDateString() === new Date().toDateString();
+              return (
+                <div
+                  key={day.toISOString()}
+                  className="py-2 px-2 text-center border-r last:border-r-0 border-slate-200 dark:border-slate-800"
+                >
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 uppercase">
+                    {day.toLocaleDateString(locale, { weekday: 'short' })}
+                  </div>
+                  <div
+                    className={`mt-0.5 inline-flex items-center justify-center w-7 h-7 rounded-full text-xs font-mono font-semibold ${
+                      isToday
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-800 dark:text-slate-200'
+                    }`}
+                  >
+                    {day.getDate()}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
 
-      {/* Hourly Grid */}
-      <div className="flex-1 overflow-y-auto">
-        <div
-          className="grid grid-cols-[56px_repeat(7,1fr)] relative"
-          style={{ height: `${HOURS.length * HOUR_HEIGHT}px` }}
-        >
+          {/* Hourly Grid */}
+          <div
+            className="grid grid-cols-[56px_repeat(7,1fr)] relative"
+            style={{ height: `${HOURS.length * HOUR_HEIGHT}px` }}
+          >
           {/* Time Labels Column */}
           <div className="border-r border-slate-200 dark:border-slate-800 relative">
             {HOURS.map((hr, idx) => (
@@ -396,6 +398,7 @@ export function CalendarWorkspace({
               </div>
             );
           })}
+          </div>
         </div>
       </div>
 

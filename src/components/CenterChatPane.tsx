@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { formatRub, formatSec, I18N } from '../i18n';
+import { formatDurationSec, formatRub, I18N } from '../i18n';
 import {
   getDialogModelLabel,
   getModelReasoningSpec,
@@ -330,7 +330,7 @@ function AgentFormWidget({
         })}
       </div>
 
-      <div className="flex items-center gap-2 pt-1">
+      <div className="flex flex-wrap items-center gap-2 pt-1">
         <button
           type="button"
           disabled={busy}
@@ -647,8 +647,8 @@ export function CenterChatPane({
       }`}
     >
       <div
-        className={`flex-1 min-h-0 flex flex-col min-w-[230px] transition-opacity duration-200 ${
-          collapsed ? 'opacity-0' : 'opacity-100'
+        className={`@container flex-1 min-h-0 flex flex-col transition-opacity duration-200 ${
+          collapsed ? 'min-w-[220px] opacity-0' : 'w-full min-w-0 opacity-100'
         }`}
       >
       {/* Chat Header */}
@@ -798,8 +798,8 @@ export function CenterChatPane({
                                     {idx + 1}. {step.stepTitle}
                                   </span>
                                   {step.durationMs !== undefined && (
-                                    <span className="font-mono tabular-nums text-[10px] text-slate-400">
-                                      {(step.durationMs / 1000).toFixed(1)} {t.secUnit}
+                                    <span className="font-mono tabular-nums text-[10px] text-slate-400 shrink-0">
+                                      {formatDurationSec(step.durationMs / 1000, language)}
                                     </span>
                                   )}
                                 </div>
@@ -871,7 +871,7 @@ export function CenterChatPane({
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums">
-                      {formatSec(msg.metrics.durationSec)} {t.secUnit}
+                      {formatDurationSec(msg.metrics.durationSec, language)}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300 font-medium">
@@ -1090,7 +1090,7 @@ export function CenterChatPane({
                       className="w-full h-1.5 rounded-lg accent-blue-600 cursor-pointer"
                     />
 
-                    <div className="grid grid-cols-4 gap-1">
+                    <div className="grid grid-cols-2 @[220px]:grid-cols-4 gap-1">
                       {REASONING_LEVELS.map((level) => {
                         const active = level.id === activeReasoning;
                         return (
@@ -1098,7 +1098,7 @@ export function CenterChatPane({
                             key={level.id}
                             type="button"
                             onClick={() => onReasoningChange(level.id)}
-                            className={`px-1 py-1 rounded-md text-[10px] font-medium transition-colors cursor-pointer text-center truncate ${
+                            className={`min-w-0 px-1 py-1 rounded-md text-[10px] font-medium transition-colors cursor-pointer text-center truncate ${
                               active
                                 ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
                                 : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -1199,7 +1199,7 @@ export function CenterChatPane({
                       <div className="text-[10px] text-slate-400 dark:text-slate-500">
                         {language === 'ru' ? 'Бюджет мышления' : 'Thinking budget'}
                       </div>
-                      <div className="grid grid-cols-4 gap-1">
+                      <div className="grid grid-cols-2 @[210px]:grid-cols-4 gap-1">
                         {reasoningSpec.options
                           .filter((o) => o.id !== 'off')
                           .map((opt) => {
@@ -1209,7 +1209,7 @@ export function CenterChatPane({
                                 key={opt.id}
                                 type="button"
                                 onClick={() => onReasoningChange(opt.id)}
-                                className={`px-1 py-1.5 rounded-md text-[10px] font-mono tabular-nums font-medium transition-colors cursor-pointer text-center ${
+                                className={`min-w-0 px-1 py-1.5 rounded-md text-[10px] font-mono tabular-nums font-medium transition-colors cursor-pointer text-center truncate ${
                                   active
                                     ? 'bg-blue-600 text-white'
                                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-700'
@@ -1245,7 +1245,7 @@ export function CenterChatPane({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className="grid grid-cols-1 @[190px]:grid-cols-3 gap-1">
                     {reasoningSpec.options.map((opt) => {
                       const active = opt.id === activeReasoning;
                       return (
@@ -1253,7 +1253,7 @@ export function CenterChatPane({
                           key={opt.id}
                           type="button"
                           onClick={() => onReasoningChange(opt.id)}
-                          className={`px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer text-center truncate ${
+                          className={`min-w-0 px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer text-center truncate ${
                             active
                               ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
                               : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-700'
@@ -1340,7 +1340,7 @@ export function CenterChatPane({
           />
 
           {/* Compact composer toolbar */}
-          <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-800/80 mt-1">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-800/80 mt-1">
             <div ref={triggersRef} className="flex items-center gap-0.5 min-w-0 flex-1 flex-wrap">
               <button
                 type="button"
@@ -1477,8 +1477,7 @@ export function CenterChatPane({
                 >
                   <Square className="w-2.5 h-2.5 fill-current" />
                   <span className="font-mono">
-                    {recordingSec}
-                    {t.secUnit}
+                    {formatDurationSec(recordingSec, language, 0)}
                   </span>
                 </button>
               ) : (
