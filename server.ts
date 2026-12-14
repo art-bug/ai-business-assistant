@@ -53,8 +53,12 @@ import {
   verifyTelegramBotConnection,
 } from './server/telegram.ts';
 import {
+  attachLiveCallWebSocket,
+} from './server/liveCall.ts';
+import {
   detectApiProvider,
   getDefaultEchoCheckModelId,
+  isCallModelId,
   isDialogModelId,
   isEchoCheckModelId,
   isReasoningEffort,
@@ -254,6 +258,33 @@ async function startServer() {
       }
     }
     store.saveDb();
+    res.json({ settings: store.getPublicSettingsStatus() });
+  });
+
+  app.post('/api/settings/call', (req, res) => {
+    const { callModel } = req.body as { callModel?: string };
+    const db = store.getDb();
+    if (!isCallModelId(callModel)) {
+      res.status(400).json({ error: 'Неподдерживаемая модель звонка' });
+      return;
+    }
+    db.settings.callModel = callModel;
+    store.saveDb();
+    store.addLog({
+      module: 'settings',
+      actionType: 'Настройка модели для звонков',
+      decisionSummary: `Выбрана модель для звонков: ${
+        callModel === 'gpt-realtime-1.5' ? 'GPT Realtime 1.5' : 'Gemini 4 Live'
+      }`,
+      reasoningSummary: 'Параметры голосового диалога в реальном времени сохранены.',
+      toolsCalledRu: ['Сохранение настроек'],
+      status: 'info',
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec: 0.1,
+      costUsd: 0,
+    });
     res.json({ settings: store.getPublicSettingsStatus() });
   });
 
@@ -2028,13 +2059,19 @@ async function startServer() {
   }
 
   const PORT = 3000;
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`FocusDesk server running on http://0.0.0.0:${PORT}`);
     startTelegramPolling();
   });
+  const liveCallWss = attachLiveCallWebSocket(httpServer);
 
   const handleShutdown = () => {
     stopTelegramPolling();
+    try {
+      liveCallWss.close();
+    } catch {
+      // ignore close error
+    }
   };
   process.once('SIGTERM', handleShutdown);
   process.once('SIGINT', handleShutdown);

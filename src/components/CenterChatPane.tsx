@@ -30,11 +30,14 @@ import type {
   InteractiveFormSpec,
   Language,
   ReasoningEffort,
+  ReasoningStep,
 } from '../types';
 
 interface CenterChatPaneProps {
   language: Language;
   widthPercent: number;
+  collapsed?: boolean;
+  isResizing?: boolean;
   chat: ChatSession | undefined;
   messages: ChatMessage[];
   draft: string;
@@ -55,6 +58,51 @@ interface CenterChatPaneProps {
     action: 'submit' | 'cancel',
     values?: Record<string, string | number | boolean>,
   ) => Promise<void>;
+}
+
+function detectReasoningLoopIndices(steps?: ReasoningStep[]): Set<number> {
+  const loopIndices = new Set<number>();
+  if (!steps || steps.length === 0) return loopIndices;
+
+  const seenFull = new Set<string>();
+  const seenOutcome = new Set<string>();
+  const stepNames: string[] = [];
+
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    const nameKey = (step.toolNameRu || step.stepTitle || '').trim().toLowerCase();
+    const thoughtKey = (step.thought || '').trim().toLowerCase();
+    const outcomeKey = (step.outcome || '').trim().toLowerCase();
+
+    stepNames.push(nameKey);
+
+    if (step.isLoop) {
+      loopIndices.add(i);
+    }
+
+    const fullSig = `${nameKey}|${thoughtKey}`;
+    if (nameKey && seenFull.has(fullSig)) {
+      loopIndices.add(i);
+    }
+    if (nameKey) {
+      seenFull.add(fullSig);
+    }
+
+    if (nameKey && outcomeKey) {
+      const outSig = `${nameKey}|${outcomeKey}`;
+      if (seenOutcome.has(outSig)) {
+        loopIndices.add(i);
+      }
+      seenOutcome.add(outSig);
+    }
+
+    // A -> B -> A oscillation
+    if (i >= 2 && nameKey && stepNames[i - 2] === nameKey && stepNames[i - 1] !== nameKey) {
+      loopIndices.add(i);
+    }
+  }
+
+  return loopIndices;
 }
 
 function ReasoningSignalBars({ effort }: { effort: ReasoningEffort }) {
@@ -309,6 +357,8 @@ function AgentFormWidget({
 export function CenterChatPane({
   language,
   widthPercent,
+  collapsed = false,
+  isResizing = false,
   chat,
   messages,
   draft,
@@ -584,9 +634,23 @@ export function CenterChatPane({
 
   return (
     <section
-      style={{ width: `${widthPercent}%` }}
-      className="h-full shrink-0 flex flex-col bg-slate-50 dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 overflow-hidden"
+      aria-hidden={collapsed}
+      style={{ width: collapsed ? '0%' : `${widthPercent}%` }}
+      className={`h-full shrink-0 flex flex-col bg-slate-50 dark:bg-slate-950 overflow-hidden ${
+        collapsed
+          ? 'border-r-0 pointer-events-none'
+          : 'border-r border-slate-200 dark:border-slate-800'
+      } ${
+        isResizing
+          ? ''
+          : 'transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]'
+      }`}
     >
+      <div
+        className={`flex-1 min-h-0 flex flex-col min-w-[230px] transition-opacity duration-200 ${
+          collapsed ? 'opacity-0' : 'opacity-100'
+        }`}
+      >
       {/* Chat Header */}
       <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2">
         <div className="min-w-0">
@@ -672,65 +736,112 @@ export function CenterChatPane({
                   />
                 )}
 
-                {/* Collapsible Russian Reasoning */}
-                {!isUser && msg.reasoningSteps && msg.reasoningSteps.length > 0 && (
-                  <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedReasoning((prev) => ({
-                          ...prev,
-                          [msg.id]: !prev[msg.id],
-                        }))
-                      }
-                      className="w-full flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
-                    >
-                      <span>
-                        {t.reasoningTitle} ({msg.reasoningSteps.length})
-                      </span>
-                      {isReasonOpen ? (
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      )}
-                    </button>
+                {/* Collapsible Russian Reasoning with red underline on loops */}
+                {!isUser && msg.reasoningSteps && msg.reasoningSteps.length > 0 && (() => {
+                  const loopIndices = detectReasoningLoopIndices(msg.reasoningSteps);
+                  const hasLoops = loopIndices.size > 0;
+                  return (
+                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedReasoning((prev) => ({
+                            ...prev,
+                            [msg.id]: !prev[msg.id],
+                          }))
+                        }
+                        className={`w-full flex items-center justify-between text-[11px] font-medium transition-colors cursor-pointer ${
+                          hasLoops
+                            ? 'text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300'
+                            : 'text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400'
+                        }`}
+                      >
+                        <span
+                          className={
+                            hasLoops
+                              ? 'underline decoration-red-500 decoration-2 underline-offset-2'
+                              : ''
+                          }
+                        >
+                          {t.reasoningTitle} ({msg.reasoningSteps.length})
+                          {hasLoops
+                            ? language === 'ru'
+                              ? ' · повтор'
+                              : ' · loop'
+                            : ''}
+                        </span>
+                        {isReasonOpen ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
 
-                    {isReasonOpen && (
-                      <div className="mt-2 space-y-2">
-                        {msg.reasoningSteps.map((step, idx) => (
-                          <div
-                            key={step.id || idx}
-                            className="rounded-md bg-slate-50 dark:bg-slate-950/70 border border-slate-200/70 dark:border-slate-800 p-2 text-[11px] space-y-0.5"
-                          >
-                            <div className="font-medium text-slate-800 dark:text-slate-200 flex items-center justify-between gap-2">
-                              <span>
-                                {idx + 1}. {step.stepTitle}
-                              </span>
-                              {step.durationMs !== undefined && (
-                                <span className="font-mono tabular-nums text-[10px] text-slate-400">
-                                  {(step.durationMs / 1000).toFixed(1)} {t.secUnit}
-                                </span>
-                              )}
-                            </div>
-                            {step.toolNameRu && (
-                              <div className="text-[10px] text-orange-600 dark:text-orange-400 font-medium">
-                                {language === 'ru' ? 'Инструмент:' : 'Tool:'} {step.toolNameRu}
+                      {isReasonOpen && (
+                        <div className="mt-2 space-y-2">
+                          {msg.reasoningSteps.map((step, idx) => {
+                            const isStepLoop = loopIndices.has(idx);
+                            return (
+                              <div
+                                key={step.id || idx}
+                                data-loop={isStepLoop ? 'true' : undefined}
+                                className="rounded-md bg-slate-50 dark:bg-slate-950/70 border border-slate-200/70 dark:border-slate-800 p-2 text-[11px] space-y-0.5"
+                              >
+                                <div className="font-medium text-slate-800 dark:text-slate-200 flex items-center justify-between gap-2">
+                                  <span
+                                    className={
+                                      isStepLoop
+                                        ? 'underline decoration-red-500 decoration-2 underline-offset-2 text-red-700 dark:text-red-400'
+                                        : ''
+                                    }
+                                  >
+                                    {idx + 1}. {step.stepTitle}
+                                  </span>
+                                  {step.durationMs !== undefined && (
+                                    <span className="font-mono tabular-nums text-[10px] text-slate-400">
+                                      {(step.durationMs / 1000).toFixed(1)} {t.secUnit}
+                                    </span>
+                                  )}
+                                </div>
+                                {step.toolNameRu && (
+                                  <div
+                                    className={`text-[10px] font-medium ${
+                                      isStepLoop
+                                        ? 'underline decoration-red-500 decoration-2 underline-offset-2 text-red-600 dark:text-red-400'
+                                        : 'text-orange-600 dark:text-orange-400'
+                                    }`}
+                                  >
+                                    {language === 'ru' ? 'Инструмент:' : 'Tool:'} {step.toolNameRu}
+                                  </div>
+                                )}
+                                <div
+                                  className={
+                                    isStepLoop
+                                      ? 'underline decoration-red-500 decoration-2 underline-offset-2 text-red-700 dark:text-red-400'
+                                      : 'text-slate-600 dark:text-slate-400'
+                                  }
+                                >
+                                  {step.thought}
+                                </div>
+                                {step.outcome && (
+                                  <div
+                                    className={
+                                      isStepLoop
+                                        ? 'underline decoration-red-500 decoration-2 underline-offset-2 text-red-600 dark:text-red-400'
+                                        : 'text-blue-600 dark:text-blue-400'
+                                    }
+                                  >
+                                    {language === 'ru' ? 'Итог:' : 'Outcome:'} {step.outcome}
+                                  </div>
+                                )}
                               </div>
-                            )}
-                            <div className="text-slate-600 dark:text-slate-400">
-                              {step.thought}
-                            </div>
-                            {step.outcome && (
-                              <div className="text-blue-600 dark:text-blue-400">
-                                {language === 'ru' ? 'Итог:' : 'Outcome:'} {step.outcome}
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Per-message telemetry */}
                 {!isUser && msg.metrics && (
@@ -853,7 +964,7 @@ export function CenterChatPane({
                         key={group.key}
                         className={
                           isCollapsible
-                            ? 'rounded-lg border border-slate-100 dark:border-slate-800/80 overflow-hidden'
+                            ? 'rounded-lg overflow-hidden'
                             : 'space-y-0.5'
                         }
                       >
@@ -1395,6 +1506,7 @@ export function CenterChatPane({
             </div>
           </div>
         </div>
+      </div>
       </div>
     </section>
   );

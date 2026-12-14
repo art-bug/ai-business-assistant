@@ -1,5 +1,6 @@
-import { Moon, Sun } from 'lucide-react';
+import { Moon, Phone, PhoneOff, Sun } from 'lucide-react';
 import { I18N } from '../i18n';
+import type { LiveCallState } from '../hooks/useLiveCall';
 import type { ActiveViewMode, Language, ThemeMode } from '../types';
 
 interface HeaderBarProps {
@@ -9,6 +10,16 @@ interface HeaderBarProps {
   onThemeToggle: () => void;
   viewMode: ActiveViewMode;
   activeContextLabel: string;
+  callState: LiveCallState;
+  callDurationSec: number;
+  callModelLabel: string;
+  onCallToggle: () => void;
+}
+
+function formatCallTimer(totalSec: number): string {
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 export function HeaderBar({
@@ -18,6 +29,10 @@ export function HeaderBar({
   onThemeToggle,
   viewMode,
   activeContextLabel,
+  callState,
+  callDurationSec,
+  callModelLabel,
+  onCallToggle,
 }: HeaderBarProps) {
   const t = I18N[language];
   const sectionSuffix =
@@ -26,6 +41,8 @@ export function HeaderBar({
       : viewMode === 'settings'
         ? t.settings
         : activeContextLabel;
+
+  const isCallOn = callState !== 'idle';
 
   return (
     <header className="h-12 shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 flex items-center justify-between gap-8">
@@ -39,7 +56,44 @@ export function HeaderBar({
         </span>
       </div>
 
-      <div className="flex items-center gap-3 shrink-0">
+      <div className="flex items-center gap-2.5 shrink-0">
+        <button
+          type="button"
+          data-testid="live-call-btn"
+          onClick={onCallToggle}
+          title={
+            isCallOn
+              ? language === 'ru'
+                ? `Завершить звонок (${callModelLabel})`
+                : `End call (${callModelLabel})`
+              : language === 'ru'
+                ? `Позвонить (${callModelLabel})`
+                : `Call (${callModelLabel})`
+          }
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            isCallOn
+              ? 'bg-red-100 hover:bg-red-200 text-red-800 border-red-300 dark:bg-red-950/60 dark:hover:bg-red-900/70 dark:text-red-300 dark:border-red-700'
+              : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border-emerald-300 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/70 dark:text-emerald-300 dark:border-emerald-700'
+          }`}
+        >
+          {isCallOn ? (
+            <>
+              <PhoneOff className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {language === 'ru' ? 'Завершить' : 'End call'}
+              </span>
+              <span className="font-mono tabular-nums text-[11px] opacity-90">
+                {formatCallTimer(callDurationSec)}
+              </span>
+            </>
+          ) : (
+            <>
+              <Phone className="w-3.5 h-3.5 shrink-0" />
+              <span>{language === 'ru' ? 'Позвонить' : 'Call'}</span>
+            </>
+          )}
+        </button>
+
         <div
           className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5"
           role="group"

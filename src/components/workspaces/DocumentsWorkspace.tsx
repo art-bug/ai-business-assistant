@@ -717,11 +717,11 @@ export function DocumentsWorkspace({
                 {language === 'ru' ? 'Режим поиска:' : 'Search mode:'}{' '}
                 {ragUsedOpenAi
                   ? language === 'ru'
-                    ? 'OpenAI Embeddings (text-embedding-3-small) + косинусное сходство'
-                    : 'OpenAI Embeddings (text-embedding-3-small) + cosine similarity'
+                    ? 'OpenAI / векторные эмбеддинги (text-embedding-3-large) + косинусное сходство'
+                    : 'OpenAI / vector embeddings (text-embedding-3-large) + cosine similarity'
                   : language === 'ru'
-                    ? 'Локальный гибридный индекс (укажите OpenAI-ключ для векторных эмбеддингов)'
-                    : 'Local hybrid index (add an OpenAI API key for vector embeddings)'}
+                    ? 'Локальный гибридный индекс (укажите API-ключ для векторных эмбеддингов)'
+                    : 'Local hybrid index (add an API key for vector embeddings)'}
               </div>
               {ragHits.map((hit) => (
                 <div

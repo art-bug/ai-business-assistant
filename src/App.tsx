@@ -1,4 +1,4 @@
-import { Loader2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminLogsView } from './components/AdminLogsView';
 import { CenterChatPane } from './components/CenterChatPane';
@@ -11,11 +11,15 @@ import { GeneralArtifactsView } from './components/workspaces/GeneralArtifactsVi
 import { MeetingsWorkspace } from './components/workspaces/MeetingsWorkspace';
 import { TasksWorkspace } from './components/workspaces/TasksWorkspace';
 import { TelegramWorkspace } from './components/workspaces/TelegramWorkspace';
+import { useLiveCall } from './hooks/useLiveCall';
 import { I18N } from './i18n';
 import {
+  CALL_MODELS,
+  DEFAULT_CALL_MODEL,
   DIALOG_MODELS,
   getAvailableDialogModels,
   getModelReasoningSpec,
+  isCallModelId,
   isDialogModelId,
   isReasoningEffort,
   matchDefaultModelId,
@@ -107,9 +111,12 @@ export default function App() {
   const [viewMode, setViewMode] = useState<ActiveViewMode>('workspace');
   const [leftTab, setLeftTab] = useState<LeftTab>('chats');
 
-  // Dynamic column widths: 18% left, 20% center, ~62% right
+  // Dynamic column widths: 18% left, 20% center, ~62% right + collapsible panes
   const [leftWidthPct, setLeftWidthPct] = useState(18);
   const [centerWidthPct, setCenterWidthPct] = useState(20);
+  const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [centerCollapsed, setCenterCollapsed] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const draggingDivider = useRef<'left' | 'center' | null>(null);
   const lastGeneralChatIdRef = useRef<string>('');
@@ -282,6 +289,7 @@ export default function App() {
 
     const onPointerUp = () => {
       draggingDivider.current = null;
+      setIsResizing(false);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
     };
@@ -299,7 +307,10 @@ export default function App() {
   }, [leftWidthPct]);
 
   const startDrag = (which: 'left' | 'center') => {
+    if (which === 'left' && leftCollapsed) return;
+    if (which === 'center' && centerCollapsed) return;
     draggingDivider.current = which;
+    setIsResizing(true);
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
   };
@@ -762,6 +773,23 @@ export default function App() {
       : activeChat.title
     : '';
 
+  const activeCallModel =
+    settings && isCallModelId(settings.callModel)
+      ? settings.callModel
+      : DEFAULT_CALL_MODEL;
+  const activeCallModelMeta =
+    CALL_MODELS.find((m) => m.id === activeCallModel) || CALL_MODELS[0];
+  const activeCallModelLabel =
+    language === 'en' ? activeCallModelMeta.labelEn : activeCallModelMeta.labelRu;
+
+  const {
+    callState,
+    callDurationSec,
+    callError,
+    clearCallError,
+    toggleCall,
+  } = useLiveCall({ callModel: activeCallModel, language });
+
   if (loading || !settings) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 gap-2 text-sm">
@@ -784,13 +812,36 @@ export default function App() {
         onThemeToggle={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         viewMode={viewMode}
         activeContextLabel={activeContextLabel}
+        callState={callState}
+        callDurationSec={callDurationSec}
+        callModelLabel={activeCallModelLabel}
+        onCallToggle={toggleCall}
       />
 
+      {callError && (
+        <div
+          role="alert"
+          className="px-4 py-1.5 bg-red-50 dark:bg-red-950/70 border-b border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2 shrink-0"
+        >
+          <span className="truncate">{callError}</span>
+          <button
+            type="button"
+            onClick={clearCallError}
+            aria-label={language === 'ru' ? 'Закрыть' : 'Dismiss'}
+            className="p-0.5 rounded hover:bg-red-100 dark:hover:bg-red-900/60 cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       <div ref={containerRef} className="flex-1 flex overflow-hidden min-h-0">
-        {/* Left Navigation Column (18% initial, resizable) */}
+        {/* Left Navigation Column (18% initial, resizable + smoothly collapsible) */}
         <LeftSidebar
           language={language}
           widthPercent={leftWidthPct}
+          collapsed={leftCollapsed}
+          isResizing={isResizing}
           leftTab={leftTab}
           onLeftTabChange={handleLeftTabChange}
           viewMode={viewMode}
@@ -804,13 +855,52 @@ export default function App() {
           onDeleteChat={handleDeleteChat}
         />
 
-        {/* Dynamic Resizer 1 */}
+        {/* Dynamic Resizer 1 + Curved Bulge Collapse Button */}
         <div
           role="separator"
           aria-orientation="vertical"
           onPointerDown={() => startDrag('left')}
-          className="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-blue-500/40 active:bg-blue-600 transition-colors"
-        />
+          className={`relative w-1 shrink-0 overflow-visible bg-transparent transition-colors ${
+            leftCollapsed
+              ? 'cursor-default'
+              : 'cursor-col-resize hover:bg-blue-500/40 active:bg-blue-600'
+          }`}
+        >
+          <button
+            type="button"
+            data-testid="collapse-left-btn"
+            aria-label={
+              leftCollapsed
+                ? language === 'ru'
+                  ? 'Развернуть список чатов'
+                  : 'Expand chat list'
+                : language === 'ru'
+                  ? 'Свернуть список чатов'
+                  : 'Collapse chat list'
+            }
+            title={
+              leftCollapsed
+                ? language === 'ru'
+                  ? 'Развернуть список чатов'
+                  : 'Expand chat list'
+                : language === 'ru'
+                  ? 'Свернуть список чатов'
+                  : 'Collapse chat list'
+            }
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              setLeftCollapsed((prev) => !prev);
+            }}
+            className="absolute left-full top-1/2 -translate-y-1/2 z-30 h-10 w-5 rounded-r-full border border-l-0 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-slate-800 text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 shadow-sm flex items-center justify-center transition-colors cursor-pointer"
+          >
+            {leftCollapsed ? (
+              <ChevronRight className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronLeft className="w-3.5 h-3.5" />
+            )}
+          </button>
+        </div>
 
         {viewMode === 'admin' ? (
           <AdminLogsView
@@ -833,10 +923,12 @@ export default function App() {
           />
         ) : (
           <>
-            {/* Center Chat Column (20% initial, resizable) */}
+            {/* Center Chat Column (20% initial, resizable + smoothly collapsible) */}
             <CenterChatPane
               language={language}
               widthPercent={centerWidthPct}
+              collapsed={centerCollapsed}
+              isResizing={isResizing}
               chat={activeChat}
               messages={activeMessages}
               draft={activeChatId ? draftsByChatId[activeChatId] || '' : ''}
@@ -855,13 +947,52 @@ export default function App() {
               onSubmitForm={handleSubmitForm}
             />
 
-            {/* Dynamic Resizer 2 */}
+            {/* Dynamic Resizer 2 + Curved Bulge Collapse Button */}
             <div
               role="separator"
               aria-orientation="vertical"
               onPointerDown={() => startDrag('center')}
-              className="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-blue-500/40 active:bg-blue-600 transition-colors"
-            />
+              className={`relative w-1 shrink-0 overflow-visible bg-transparent transition-colors ${
+                centerCollapsed
+                  ? 'cursor-default'
+                  : 'cursor-col-resize hover:bg-blue-500/40 active:bg-blue-600'
+              }`}
+            >
+              <button
+                type="button"
+                data-testid="collapse-center-btn"
+                aria-label={
+                  centerCollapsed
+                    ? language === 'ru'
+                      ? 'Развернуть чат'
+                      : 'Expand chat'
+                    : language === 'ru'
+                      ? 'Свернуть чат'
+                      : 'Collapse chat'
+                }
+                title={
+                  centerCollapsed
+                    ? language === 'ru'
+                      ? 'Развернуть чат'
+                      : 'Expand chat'
+                    : language === 'ru'
+                      ? 'Свернуть чат'
+                      : 'Collapse chat'
+                }
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCenterCollapsed((prev) => !prev);
+                }}
+                className="absolute left-full top-1/2 -translate-y-1/2 z-30 h-10 w-5 rounded-r-full border border-l-0 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-slate-800 text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 shadow-sm flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {centerCollapsed ? (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
 
             {/* Right Workspace Column (~62% remaining) */}
             <main className="flex-1 min-w-0 h-full overflow-hidden bg-white dark:bg-slate-900">

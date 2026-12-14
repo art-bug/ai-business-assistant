@@ -699,6 +699,7 @@ export async function runAgentTurn(params: {
   const reasoningSteps: ReasoningStep[] = [];
   const toolsCalledRu: string[] = [];
   const artifacts: WorkspaceArtifact[] = [];
+  const toolCallCounts = new Map<string, number>();
   let formSpec: InteractiveFormSpec | undefined;
   let mutatedState = false;
   let totalPromptTokens = 0;
@@ -747,7 +748,7 @@ export async function runAgentTurn(params: {
   const executeToolAction = async (
     fnName: string,
     args: Record<string, unknown>,
-  ): Promise<{ toolResult: unknown; labelRu: string }> => {
+  ): Promise<{ toolResult: unknown; labelRu: string; isRepeatedLoop: boolean; repeatCount: number }> => {
     const mcpEntry = mcpToolMap.get(fnName);
     const labelRu = mcpEntry
       ? `Внешний MCP-инструмент (${mcpEntry.rawName})`
@@ -1086,19 +1087,27 @@ export async function runAgentTurn(params: {
       toolResult = { error: err instanceof Error ? err.message : String(err) };
     }
 
+    const sig = `${fnName}:${JSON.stringify(args || {})}`;
+    const repeatCount = (toolCallCounts.get(sig) || 0) + 1;
+    toolCallCounts.set(sig, repeatCount);
+    const isRepeatedLoop = repeatCount >= 2;
+
     const tDur = Date.now() - tStart;
     const step: ReasoningStep = {
       id: `rs-${crypto.randomUUID().slice(0, 6)}`,
       stepTitle: labelRu,
       toolNameRu: labelRu,
-      thought: `Выполняю «${labelRu}» для обработки запроса пользователя.`,
+      thought: isRepeatedLoop
+        ? `Повторный циклический вызов «${labelRu}» с теми же параметрами.`
+        : `Выполняю «${labelRu}» для обработки запроса пользователя.`,
       outcome: summarizeToolOutcomeRu(fnName, toolResult),
       durationMs: tDur,
+      isLoop: isRepeatedLoop || undefined,
     };
     reasoningSteps.push(step);
     params.onStreamEvent?.({ type: 'step', step });
 
-    return { toolResult, labelRu };
+    return { toolResult, labelRu, isRepeatedLoop, repeatCount };
   };
 
   const buildCompactTools = () => {
@@ -1515,13 +1524,16 @@ export async function runAgentTurn(params: {
           }
         }
 
-        const { toolResult } = await executeToolAction(mappedFn, mappedArgs);
+        const { toolResult, repeatCount } = await executeToolAction(mappedFn, mappedArgs);
         const serialized = JSON.stringify(toolResult).slice(0, 3200);
         inputItems.push({
           type: 'function_call_output',
           call_id: callId,
           output: serialized,
         });
+        if (repeatCount >= 3) {
+          disableToolsInResponses = true;
+        }
       }
     }
   };
@@ -1837,12 +1849,19 @@ export async function runAgentTurn(params: {
             mappedArgs = {};
           }
         }
-        const { toolResult } = await executeToolAction(targetFnName, mappedArgs);
+        const { toolResult, repeatCount } = await executeToolAction(targetFnName, mappedArgs);
         openAiMessages.push({
           role: 'tool',
           tool_call_id: tc.id,
           content: JSON.stringify(toolResult),
         });
+        if (repeatCount >= 3) {
+          openAiMessages.push({
+            role: 'system',
+            content:
+              'Обнаружен повторяющийся цикл вызова одного и того же инструмента. Не вызывай инструменты повторно — сразу дай финальный ответ пользователю на основе уже полученных данных.',
+          });
+        }
       }
       continue;
     }

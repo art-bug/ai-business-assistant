@@ -43,6 +43,14 @@ const MODEL_RATES: Record<string, ModelRate> = {
   'o3-mini': { inputPer1M: 1.1, outputPer1M: 4.4 },
   'text-embedding-3-small': { inputPer1M: 0.02, outputPer1M: 0.0 },
   'text-embedding-3-large': { inputPer1M: 0.13, outputPer1M: 0.0 },
+  'gemini-embedding-001': { inputPer1M: 0.15, outputPer1M: 0.0 },
+  'gemini-embedding-2': { inputPer1M: 0.15, outputPer1M: 0.0 },
+  'text-embedding-004': { inputPer1M: 0.1, outputPer1M: 0.0 },
+  'text-embedding-v4': { inputPer1M: 0.05, outputPer1M: 0.0 },
+  'text-embedding-v3': { inputPer1M: 0.05, outputPer1M: 0.0 },
+  'mistral-embed': { inputPer1M: 0.1, outputPer1M: 0.0 },
+  'gemini-4-live': { inputPer1M: 3.0, outputPer1M: 12.0 },
+  'gpt-realtime-1.5': { inputPer1M: 4.0, outputPer1M: 16.0 },
 };
 
 export function calculateCostUsd(

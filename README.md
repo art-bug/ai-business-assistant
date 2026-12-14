@@ -14,9 +14,10 @@ A local and self-hosted AI assistant workspace combining task management, calend
 - **Workspace Tools (Left Sidebar → "Tools" Tab)**
   - **Tasks** — live Todoist API v1 integration plus a **Suggested Tasks** tab populated with action items extracted from meetings and Telegram groups.
   - **Calendar** — weekly schedule viewer and event creation via Google Calendar API v3 (OAuth 2.0).
-  - **Documents** — document editor, file uploads (PDF, DOCX, TXT, MD, CSV), public Google Docs / Sheets / Slides link import, and vector search across the RAG knowledge base.
+  - **Documents** — document editor, file uploads (PDF, DOCX, TXT, MD, CSV), public Google Docs / Sheets / Slides link import, and vector search across the RAG knowledge base (`text-embedding-3-large` by default for OpenAI, plus provider-matched embedding fallbacks).
   - **Meetings** — drag-and-drop audio/video/transcript upload with server-side transcription, RAG indexing, summary & key decisions extraction, and automated task proposals.
-  - **Telegram** — automatic discovery of bot groups and chats, message feed, AI-agent actions and direct bot replies, RAG indexing of group threads, AI action-item extraction with interactive **Create in Todoist** / **Dismiss** buttons inside Telegram, and direct bot commands (e.g., *"Create a task to prepare the report by Friday"*).
+  - **Telegram** — automatic discovery of bot groups and chats (e.g., `@ai_business_assistbot`), message feed, AI-agent actions and direct bot replies, RAG indexing of group threads, AI action-item extraction with interactive **Create in Todoist** / **Dismiss** buttons inside Telegram, and direct bot commands (e.g., *"Create a task to prepare the report by Friday"*).
+  - **Live Voice Call** — real-time bidirectional voice call button in the top bar powered by **Gemini 4 Live** (default) or **GPT Realtime 1.5**.
 - **Server-Side Speech-to-Text (STT)**
   - Uses local **NVIDIA Nemotron 3.5 ASR (0.6B INT8)** via ONNX by default, downloadable directly from **Settings**.
   - Optional cloud fallback via **OpenAI Whisper**.
@@ -91,7 +92,7 @@ After opening `http://localhost:3000`, click **Settings** at the bottom of the l
    - Paste your personal Todoist API token and click **Save** / **Verify** (uses Todoist Unified API v1).
 
 3. **Telegram Bot**
-   - Enter the **Bot Name** and **Telegram Bot Token** (from `@BotFather`), then click **Save** and **Verify**.
+   - Enter the **Bot Name** (for example, `@ai_business_assistbot`) and **Telegram Bot Token** (from `@BotFather`), then click **Save** and **Verify**.
    - To allow the bot to read all group messages (not just mentions and commands), disable Group Privacy in `@BotFather` (`/setprivacy` → `Disable`) and add the bot to your groups.
    - As updates arrive, groups automatically appear under **Tools → Telegram** and their messages are indexed into RAG.
 

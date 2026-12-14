@@ -118,10 +118,22 @@ export async function fetchOpenAiModels(
   const allIds = list.data.map((m) => m.id).filter(Boolean);
   const nonChatPattern =
     /(embedding|whisper|transcribe|tts|speech|image|dall-e|moderation|realtime|sora|audio)/i;
+  const embeddingIds = allIds
+    .filter((id) => /(embedding|embed-|embed$|bge-|e5-|voyage)/i.test(id))
+    .sort();
   const chatIds = allIds.filter((id) => !nonChatPattern.test(id));
   const result = (chatIds.length > 0 ? chatIds : allIds).sort();
+  const settings = store.getDb().settings;
+  let dirty = false;
+  if (embeddingIds.length > 0) {
+    settings.openaiEmbeddingModels = embeddingIds;
+    dirty = true;
+  }
   if (result.length > 0) {
-    store.getDb().settings.openaiAvailableModels = result;
+    settings.openaiAvailableModels = result;
+    dirty = true;
+  }
+  if (dirty) {
     store.saveDb();
   }
   return result;

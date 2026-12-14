@@ -10,21 +10,26 @@ import {
   ExternalLink,
   KeyRound,
   Loader2,
+  Phone,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   API_PROVIDER_PRESETS,
+  CALL_MODELS,
+  DEFAULT_CALL_MODEL,
   DEFAULT_OPENAI_BASE_URL,
   detectApiProvider,
   getDefaultEchoCheckModelId,
   getDialogModelLabel,
   getEchoCheckModels,
+  isCallModelId,
   isEchoCheckModelId,
   STT_PROVIDERS,
 } from '../models';
 import type {
   ApiProviderId,
+  CallModelId,
   EchoCheckModelId,
   Language,
   NemotronStatus,
@@ -85,14 +90,6 @@ export function SettingsView({
     );
   }, [openaiBaseUrl, settings.openaiBaseUrl, settings.availableModels]);
 
-  const [useCustomCheckModel, setUseCustomCheckModel] = useState(false);
-
-  const isCheckModelInPresets = echoCheckOptions.some(
-    (m) => m.id === openaiCheckModel,
-  );
-  const showCustomCheckInput =
-    useCustomCheckModel || (Boolean(openaiCheckModel.trim()) && !isCheckModelInPresets);
-
   const defaultEchoCheckModel = useMemo(() => {
     const sameSavedBaseUrl =
       (openaiBaseUrl || '').trim().replace(/\/+$/, '').toLowerCase() ===
@@ -103,8 +100,11 @@ export function SettingsView({
     );
   }, [openaiBaseUrl, settings.openaiBaseUrl, settings.availableModels]);
 
-  const effectiveCheckModel: EchoCheckModelId =
-    openaiCheckModel.trim() || defaultEchoCheckModel;
+  const effectiveCheckModel: EchoCheckModelId = echoCheckOptions.some(
+    (m) => m.id === openaiCheckModel,
+  )
+    ? openaiCheckModel
+    : defaultEchoCheckModel;
 
   const hasMultipleEchoProviders = useMemo(() => {
     const providers = new Set(echoCheckOptions.map((m) => m.providerLabel));
@@ -125,6 +125,10 @@ export function SettingsView({
   const [sttProvider, setSttProvider] = useState<SttProvider>(
     settings.sttProvider === 'openai_whisper' ? 'openai_whisper' : 'nemotron',
   );
+  const [callModel, setCallModel] = useState<CallModelId>(
+    isCallModelId(settings.callModel) ? settings.callModel : DEFAULT_CALL_MODEL,
+  );
+  const [callBusy, setCallBusy] = useState(false);
   const [sttToken, setSttToken] = useState('');
   const [sttBusy, setSttBusy] = useState(false);
   const [sttStatusText, setSttStatusText] = useState(
@@ -181,6 +185,12 @@ export function SettingsView({
       settings.sttProvider === 'openai_whisper' ? 'openai_whisper' : 'nemotron',
     );
   }, [settings.sttProvider]);
+
+  useEffect(() => {
+    setCallModel(
+      isCallModelId(settings.callModel) ? settings.callModel : DEFAULT_CALL_MODEL,
+    );
+  }, [settings.callModel]);
 
   useEffect(() => {
     if (settings.telegramBotName !== undefined) {
@@ -324,7 +334,6 @@ export function SettingsView({
       const nextDefault = getDefaultEchoCheckModelId(preset.baseUrl);
       if (nextDefault) {
         setOpenaiCheckModel(nextDefault);
-        setUseCustomCheckModel(false);
       }
     }
   };
@@ -441,6 +450,23 @@ export function SettingsView({
       onLogRefresh();
     } finally {
       setSttBusy(false);
+    }
+  };
+
+  const handleSelectCallModel = async (nextCallModel: CallModelId) => {
+    setCallModel(nextCallModel);
+    setCallBusy(true);
+    try {
+      const res = await fetch('/api/settings/call', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ callModel: nextCallModel }),
+      });
+      const data = (await res.json()) as { settings?: SettingsStatus };
+      if (data.settings) onSettingsUpdated(data.settings);
+      onLogRefresh();
+    } finally {
+      setCallBusy(false);
     }
   };
 
@@ -799,7 +825,7 @@ export function SettingsView({
                 </button>
               </div>
 
-              {/* Echo check model directly below main API token (lightest models suggested, unrestricted custom ID allowed) */}
+              {/* Echo check model directly below main API token (strictly per-provider models, no custom ID) */}
               <div className="space-y-1.5">
                 <label
                   htmlFor="echo-check-model-select"
@@ -812,15 +838,9 @@ export function SettingsView({
                 <select
                   id="echo-check-model-select"
                   data-testid="echo-check-model-select"
-                  value={showCustomCheckInput ? '__custom__' : effectiveCheckModel}
+                  value={effectiveCheckModel}
                   onChange={(e) => {
-                    const val = e.target.value;
-                    if (val === '__custom__') {
-                      setUseCustomCheckModel(true);
-                      return;
-                    }
-                    setUseCustomCheckModel(false);
-                    void handleCheckModelChange(val as EchoCheckModelId);
+                    void handleCheckModelChange(e.target.value as EchoCheckModelId);
                   }}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-medium outline-none focus:border-blue-500 cursor-pointer"
                 >
@@ -832,43 +852,17 @@ export function SettingsView({
                       </option>
                     );
                   })}
-                  <option value="__custom__">
-                    {language === 'ru'
-                      ? 'Другая модель (указать ID)...'
-                      : 'Other model (enter ID)...'}
-                  </option>
                 </select>
-
-                {showCustomCheckInput && (
-                  <input
-                    type="text"
-                    data-testid="echo-check-custom-model-input"
-                    value={openaiCheckModel}
-                    onChange={(e) => setOpenaiCheckModel(e.target.value)}
-                    onBlur={() => {
-                      const trimmed = openaiCheckModel.trim();
-                      if (trimmed) {
-                        void handleCheckModelChange(trimmed);
-                      }
-                    }}
-                    placeholder={
-                      language === 'ru'
-                        ? 'Введите ID модели, например openai/gpt-6-luna'
-                        : 'Enter model ID, e.g. openai/gpt-6-luna'
-                    }
-                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500 font-mono"
-                  />
-                )}
               </div>
 
-              {/* Outer Collapsible Expand: Provider & Base URL (+ Nested MCP Expand) */}
-              <div className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/50 overflow-hidden">
+              {/* Outer Collapsible Expand (borderless): Provider & Base URL (+ Nested MCP Expand) */}
+              <div className="rounded-lg bg-slate-50/80 dark:bg-slate-950/60 overflow-hidden">
                 <button
                   type="button"
                   data-testid="base-url-expand-toggle"
                   aria-expanded={baseUrlExpandOpen}
                   onClick={() => setBaseUrlExpandOpen((prev) => !prev)}
-                  className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-900/70 transition-colors cursor-pointer"
+                  className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-slate-900/70 transition-colors cursor-pointer"
                 >
                   <span>
                     {language === 'ru'
@@ -886,7 +880,7 @@ export function SettingsView({
                 </button>
 
                 {baseUrlExpandOpen && (
-                  <div className="px-3 pb-3 pt-2 border-t border-slate-300 dark:border-slate-700 space-y-3">
+                  <div className="px-3 pb-3 pt-1 space-y-3">
                     <div>
                       <label
                         htmlFor="api-provider-select"
@@ -946,8 +940,8 @@ export function SettingsView({
                       </p>
                     </div>
 
-                    {/* Nested Inner Collapsible Expand: MCP Server & Bearer Token */}
-                    <div className="pt-2 border-t border-slate-300 dark:border-slate-700">
+                    {/* Nested Inner Collapsible Expand (borderless): MCP Server & Bearer Token */}
+                    <div className="pt-1">
                       <button
                         type="button"
                         data-testid="mcp-expand-toggle"
@@ -1576,6 +1570,67 @@ export function SettingsView({
                   )}
                 </div>
               )}
+            </div>
+
+            {/* Модель для звонка */}
+            <div className="pt-4 border-t border-slate-300 dark:border-slate-600 space-y-3">
+              <div className="flex items-start gap-2">
+                <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
+                <div>
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    {language === 'ru' ? 'Модель для звонка' : 'Call model'}
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    {language === 'ru'
+                      ? 'Голосовая модель для живого разговора по кнопке «Позвонить».'
+                      : 'Real-time voice model used when pressing the Call button.'}
+                  </p>
+                </div>
+              </div>
+
+              <div
+                role="radiogroup"
+                aria-label={language === 'ru' ? 'Модель для звонка' : 'Call model'}
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+              >
+                {CALL_MODELS.map((item) => {
+                  const selected = callModel === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-testid={`call-model-${item.id}`}
+                      disabled={callBusy}
+                      onClick={() => handleSelectCallModel(item.id)}
+                      className={`flex items-start justify-between gap-2 p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                        selected
+                          ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 text-slate-900 dark:text-slate-100'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold">
+                          {language === 'en' ? item.labelEn : item.labelRu}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                          {language === 'en' ? item.descEn : item.descRu}
+                        </div>
+                      </div>
+                      <span
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
+                          selected
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : 'border-slate-300 dark:border-slate-600'
+                        }`}
+                      >
+                        {selected && <Check className="w-2.5 h-2.5" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="pt-4 border-t border-slate-300 dark:border-slate-600 space-y-2">

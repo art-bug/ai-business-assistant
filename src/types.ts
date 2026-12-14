@@ -27,6 +27,7 @@ export type DialogModelId = string;
 export type EchoCheckModelId = string;
 export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh';
 export type SttProvider = 'nemotron' | 'openai_whisper';
+export type CallModelId = 'gemini-4-live' | 'gpt-realtime-1.5';
 
 export interface ReasoningStep {
   id: string;
@@ -35,6 +36,7 @@ export interface ReasoningStep {
   thought: string;
   outcome?: string;
   durationMs?: number;
+  isLoop?: boolean;
 }
 
 export interface FormFieldOption {
@@ -201,6 +203,7 @@ export interface RagChunk {
   text: string;
   embedding: number[];
   embeddingSource: 'openai' | 'local';
+  embeddingModel?: string;
   createdAt: string;
 }
 
@@ -311,6 +314,7 @@ export interface SettingsStatus {
   reasoningEffort: ReasoningEffort;
   reasoningByModel?: Record<string, ReasoningEffort>;
   sttProvider: SttProvider;
+  callModel: CallModelId;
   hasSttOpenaiKey: boolean;
   sttOpenaiVerified: boolean;
   sttOpenaiVerifyMessage: string;

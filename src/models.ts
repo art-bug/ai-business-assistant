@@ -1,5 +1,6 @@
 import type {
   ApiProviderId,
+  CallModelId,
   DialogModelId,
   EchoCheckModelId,
   Language,
@@ -103,7 +104,7 @@ export interface DialogModelMeta {
 }
 
 export const DIALOG_MODELS: DialogModelMeta[] = [
-  // OpenAI fresh default set (newest version first, light -> heavy within version)
+  // OpenAI fresh default set (newest version first, light -> balanced; heaviest excluded)
   {
     id: 'gpt-6.2-luna',
     provider: 'openai',
@@ -123,15 +124,6 @@ export const DIALOG_MODELS: DialogModelMeta[] = [
     tierEn: 'All-round · high accuracy',
   },
   {
-    id: 'gpt-6.2-sol',
-    provider: 'openai',
-    providerLabel: 'OpenAI',
-    labelRu: 'GPT-6.2 Sol',
-    labelEn: 'GPT-6.2 Sol',
-    tierRu: 'Максимум точности · сложные задачи',
-    tierEn: 'Peak reasoning · complex tasks',
-  },
-  {
     id: 'gpt-6-luna',
     provider: 'openai',
     providerLabel: 'OpenAI',
@@ -149,16 +141,7 @@ export const DIALOG_MODELS: DialogModelMeta[] = [
     tierRu: 'Сбалансированная',
     tierEn: 'Balanced',
   },
-  {
-    id: 'gpt-6-sol',
-    provider: 'openai',
-    providerLabel: 'OpenAI',
-    labelRu: 'GPT-6 Sol',
-    labelEn: 'GPT-6 Sol',
-    tierRu: 'Флагман · сложный анализ',
-    tierEn: 'Flagship · complex work',
-  },
-  // Google fresh default set (newest version first, light -> heavy within version)
+  // Google fresh default set (newest version first, light -> balanced)
   {
     id: 'gemini-4-argon',
     provider: 'google',
@@ -183,17 +166,8 @@ export const DIALOG_MODELS: DialogModelMeta[] = [
     providerLabel: 'Google',
     labelRu: 'Gemini 4 Neon',
     labelEn: 'Gemini 4 Neon',
-    tierRu: 'Флагман · сложный анализ',
-    tierEn: 'Flagship · complex work',
-  },
-  {
-    id: 'gemini-4-carbon',
-    provider: 'google',
-    providerLabel: 'Google',
-    labelRu: 'Gemini 4 Carbon',
-    labelEn: 'Gemini 4 Carbon',
-    tierRu: 'Максимум точности · сложные задачи',
-    tierEn: 'Peak reasoning · complex tasks',
+    tierRu: 'Продвинутая · сложные задачи',
+    tierEn: 'Advanced · complex tasks',
   },
   {
     id: 'gemini-3.5-flash',
@@ -223,15 +197,6 @@ export const DIALOG_MODELS: DialogModelMeta[] = [
     tierRu: 'Универсальная · высокая точность',
     tierEn: 'All-round · high accuracy',
   },
-  {
-    id: 'claude-4.5-opus',
-    provider: 'anthropic',
-    providerLabel: 'Anthropic',
-    labelRu: 'Claude 4.5 Opus',
-    labelEn: 'Claude 4.5 Opus',
-    tierRu: 'Флагман · сложный анализ',
-    tierEn: 'Flagship · complex work',
-  },
   // DeepSeek fresh default set
   {
     id: 'deepseek-chat',
@@ -248,8 +213,8 @@ export const DIALOG_MODELS: DialogModelMeta[] = [
     providerLabel: 'DeepSeek',
     labelRu: 'DeepSeek Reasoner',
     labelEn: 'DeepSeek Reasoner',
-    tierRu: 'Флагман · глубокие рассуждения',
-    tierEn: 'Flagship · deep reasoning',
+    tierRu: 'Углублённые рассуждения',
+    tierEn: 'Deep reasoning',
   },
   // xAI fresh default set
   {
@@ -267,8 +232,8 @@ export const DIALOG_MODELS: DialogModelMeta[] = [
     providerLabel: 'xAI',
     labelRu: 'Grok 4',
     labelEn: 'Grok 4',
-    tierRu: 'Флагман · сложный анализ',
-    tierEn: 'Flagship · complex work',
+    tierRu: 'Универсальная · сложный анализ',
+    tierEn: 'All-round · complex work',
   },
   // Qwen fresh default set
   {
@@ -281,13 +246,13 @@ export const DIALOG_MODELS: DialogModelMeta[] = [
     tierEn: 'Fast · compact',
   },
   {
-    id: 'qwen3-max',
+    id: 'qwen3-32b',
     provider: 'qwen',
     providerLabel: 'Qwen',
-    labelRu: 'Qwen3 Max',
-    labelEn: 'Qwen3 Max',
-    tierRu: 'Флагман · высокая точность',
-    tierEn: 'Flagship · high accuracy',
+    labelRu: 'Qwen3 32B',
+    labelEn: 'Qwen3 32B',
+    tierRu: 'Универсальная · высокая точность',
+    tierEn: 'All-round · high accuracy',
   },
   // Mistral fresh default set
   {
@@ -300,13 +265,13 @@ export const DIALOG_MODELS: DialogModelMeta[] = [
     tierEn: 'Fast · daily tasks',
   },
   {
-    id: 'mistral-large-3.2',
+    id: 'mistral-medium-3.1',
     provider: 'mistral',
     providerLabel: 'Mistral',
-    labelRu: 'Mistral Large 3.2',
-    labelEn: 'Mistral Large 3.2',
-    tierRu: 'Флагман · сложный анализ',
-    tierEn: 'Flagship · complex work',
+    labelRu: 'Mistral Medium 3.1',
+    labelEn: 'Mistral Medium 3.1',
+    tierRu: 'Универсальная · высокая точность',
+    tierEn: 'All-round · high accuracy',
   },
 ];
 
@@ -403,11 +368,43 @@ export const STT_PROVIDERS: Array<{
   },
 ];
 
+export const DEFAULT_CALL_MODEL: CallModelId = 'gemini-4-live';
+
+export const CALL_MODELS: Array<{
+  id: CallModelId;
+  labelRu: string;
+  labelEn: string;
+  descRu: string;
+  descEn: string;
+}> = [
+  {
+    id: 'gemini-4-live',
+    labelRu: 'Gemini 4 Live',
+    labelEn: 'Gemini 4 Live',
+    descRu: 'По умолчанию · голосовой диалог в реальном времени',
+    descEn: 'Default · real-time voice dialogue',
+  },
+  {
+    id: 'gpt-realtime-1.5',
+    labelRu: 'GPT Realtime 1.5',
+    labelEn: 'GPT Realtime 1.5',
+    descRu: 'Голосовой диалог OpenAI в реальном времени',
+    descEn: 'OpenAI real-time voice dialogue',
+  },
+];
+
+export function isCallModelId(val: unknown): val is CallModelId {
+  return val === 'gemini-4-live' || val === 'gpt-realtime-1.5';
+}
+
 const NON_CHAT_PROVIDER_PATTERN =
   /^(~|black-forest-labs\/|elevenlabs\/|deepgram\/|assemblyai\/|heygen\/|recraft\/|runway\/|meshy\/|tripo3d\/|hyper3d\/|voyageai\/|sentence-transformers\/|intfloat\/|baai\/|canopylabs\/|krea\/|sourceful\/|kwaivgi\/|thenlper\/)/i;
 
 const NON_CHAT_MODEL_PATTERN =
-  /(embedding|embed-|rerank|whisper|transcribe|\btts\b|speech|dall-e|moderation|realtime|sora|audio|video|flux|seedream|seedance|seed3d|\bveo-|\blyria|\bchirp|nano-banana|grok-stt|imagine-video|happywan|happyhorse|\bwan-\d|safeguard|orpheus|upscale|-edit$|nemotron|voyage-|mai-voice|trellis-|-asr-|parakeet-|-stt\b|kokoro-|\bcsm-|hunyuan-3d|hy-world|-guard-|-decisions\b|-decision-|-decider-|(?:^|[-_/.:])astra(?:$|[-_/.:]))/i;
+  /(embedding|embed-|rerank|whisper|transcribe|\btts\b|speech|dall-e|moderation|realtime|sora|audio|video|flux|seedream|seedance|seed3d|\bveo-|\blyria|\bchirp|nano-banana|grok-stt|imagine-video|happywan|happyhorse|\bwan-\d|safeguard|orpheus|upscale|-edit$|nemotron|voyage-|mai-voice|trellis-|-asr-|parakeet-|-stt\b|kokoro-|\bcsm-|hunyuan-3d|hy-world|-guard-|-decisions\b|-decision-|-decider-|(?:^|[-_/.:])(astra|fable|deep-research|multi-agent)(?:$|[-_/.:]))/i;
+
+const HEAVY_CHAT_MODEL_PATTERN =
+  /(?:^|[-_/.:])(astra|fable|sol|carbon|opus|ultra|heavy|max|large|pro|deep-research|multi-agent)(?:$|[-_/.:])/i;
 
 const LIGHTWEIGHT_MODEL_PATTERN =
   /(?:^|[-_/.])(luna|nano|mini|lite|flash|haiku|micro|small|argon)(?:$|[-_/.])/i;
@@ -871,7 +868,7 @@ function filterFreshModels(models: DialogModelMeta[]): DialogModelMeta[] {
   const result: DialogModelMeta[] = [];
   for (const [providerLabel, group] of grouped.entries()) {
     const maxVer = maxVersionByProvider.get(providerLabel) ?? 0;
-    const kept = group.filter((m) => {
+    const freshOnly = group.filter((m) => {
       const k = keys.get(m.id)!;
       if (k.fullDate > 0 && k.fullDate < FRESH_DATE_FLOOR) {
         return false;
@@ -891,11 +888,15 @@ function filterFreshModels(models: DialogModelMeta[]): DialogModelMeta[] {
       return true;
     });
 
-    if (kept.length > 0) {
-      result.push(...kept);
+    const withoutHeavy = freshOnly.filter((m) => !HEAVY_CHAT_MODEL_PATTERN.test(m.id));
+    if (withoutHeavy.length > 0) {
+      result.push(...withoutHeavy);
+    } else if (freshOnly.length > 0) {
+      result.push(...freshOnly);
     } else if (group.length > 0) {
-      // Fallback: if all models in a small provider had old dates, keep the single newest one
-      const newest = sortDialogModels(group)[0];
+      // Fallback: if all models in a small provider had old dates, keep the single newest non-heavy one
+      const nonHeavyGroup = group.filter((m) => !HEAVY_CHAT_MODEL_PATTERN.test(m.id));
+      const newest = sortDialogModels(nonHeavyGroup.length > 0 ? nonHeavyGroup : group)[0];
       if (newest) result.push(newest);
     }
   }
@@ -949,13 +950,17 @@ function sortDialogModels(models: DialogModelMeta[]): DialogModelMeta[] {
 }
 
 /**
- * Returns the lightest / fastest fresh models suggested for token echo verification
- * in Settings (while backend verification remains unrestricted for any model ID).
+ * Returns ONLY the selected provider's lightweight fresh models for token echo verification
+ * (or lightweight fresh gateway models when a multi-provider gateway / custom URL is selected).
  */
 export function getEchoCheckModels(
   baseUrl?: string,
   availableModelIds?: string[],
 ): DialogModelMeta[] {
+  const apiProvider = detectApiProvider(baseUrl);
+  const preset = API_PROVIDER_PRESETS.find((p) => p.id === apiProvider);
+  const isMultiProviderGateway = apiProvider === 'custom' || Boolean(preset?.isGateway);
+
   const cleanedRaw = Array.isArray(availableModelIds)
     ? Array.from(new Set(availableModelIds.map((m) => m.trim()).filter(isChatCapableModelId)))
     : [];
@@ -963,10 +968,50 @@ export function getEchoCheckModels(
     cleanedRaw.map((id) => buildDialogModelMeta(id, baseUrl)),
   );
 
-  // Unrestricted across providers: suggest fresh lightweight models from discovered list or defaults
+  // Direct single-provider endpoints: strictly return ONLY models belonging to that provider
+  if (!isMultiProviderGateway) {
+    const providerDefaults = DIALOG_MODELS.filter((m) => m.provider === apiProvider);
+    const lightDefaults = providerDefaults.filter((m) =>
+      LIGHTWEIGHT_MODEL_PATTERN.test(m.id),
+    );
+    const baseDefaults = lightDefaults.length > 0 ? lightDefaults : providerDefaults.slice(0, 2);
+
+    const providerDiscovered = freshRawMetas.filter((m) => m.provider === apiProvider);
+    const discoveredLight = providerDiscovered.filter(
+      (m) =>
+        LIGHTWEIGHT_MODEL_PATTERN.test(m.id) &&
+        !EXCLUDE_ECHO_PATTERN.test(m.id) &&
+        !HEAVY_CHAT_MODEL_PATTERN.test(m.id),
+    );
+
+    if (discoveredLight.length > 0) {
+      const merged = new Map<string, DialogModelMeta>();
+      for (const m of discoveredLight) {
+        merged.set(m.id.toLowerCase(), m);
+      }
+      for (const def of baseDefaults) {
+        const hasCanonical = discoveredLight.some(
+          (m) => (matchDefaultModelId(m.id) || m.id).toLowerCase() === def.id.toLowerCase(),
+        );
+        if (!hasCanonical) merged.set(def.id.toLowerCase(), def);
+      }
+      return sortDialogModels(Array.from(merged.values()));
+    }
+
+    if (providerDiscovered.length > 0 && baseDefaults.length === 0) {
+      return sortDialogModels(providerDiscovered).slice(0, 6);
+    }
+
+    return sortDialogModels(baseDefaults);
+  }
+
+  // Multi-provider gateways (OpenRouter / RouterAI / Custom URL): suggest lightweight fresh gateway models
   if (freshRawMetas.length > 0) {
     const lightweight = freshRawMetas.filter(
-      (m) => LIGHTWEIGHT_MODEL_PATTERN.test(m.id) && !EXCLUDE_ECHO_PATTERN.test(m.id),
+      (m) =>
+        LIGHTWEIGHT_MODEL_PATTERN.test(m.id) &&
+        !EXCLUDE_ECHO_PATTERN.test(m.id) &&
+        !HEAVY_CHAT_MODEL_PATTERN.test(m.id),
     );
     if (lightweight.length > 0) {
       const metas = sortDialogModels(lightweight);
@@ -1010,21 +1055,7 @@ export function getDefaultEchoCheckModelId(
   baseUrl?: string,
   availableModelIds?: string[],
 ): EchoCheckModelId {
-  const apiProvider = detectApiProvider(baseUrl);
   const options = getEchoCheckModels(baseUrl, availableModelIds);
-
-  if (
-    apiProvider === 'google' ||
-    apiProvider === 'anthropic' ||
-    apiProvider === 'deepseek' ||
-    apiProvider === 'xai' ||
-    apiProvider === 'qwen' ||
-    apiProvider === 'mistral'
-  ) {
-    const providerMatch = options.find((m) => m.provider === apiProvider);
-    if (providerMatch) return providerMatch.id;
-  }
-
   const exactOpenAiLuna = options.find(
     (m) =>
       m.provider === 'openai' &&

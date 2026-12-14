@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  CallModelId,
   ChatMessage,
   ChatSession,
   DecisionCostLogEntry,
@@ -16,9 +17,11 @@ import type {
   TelegramMessageItem,
 } from '../src/types.ts';
 import {
+  DEFAULT_CALL_MODEL,
   getAvailableDialogModels,
   getDefaultEchoCheckModelId,
   getModelReasoningSpec,
+  isCallModelId,
   isChatCapableModelId,
   isDialogModelId,
   isEchoCheckModelId,
@@ -45,12 +48,14 @@ export interface StoredSettings {
   openaiBaseUrl?: string;
   openaiModel: string;
   openaiCheckModel: string;
+  callModel?: CallModelId;
   reasoningEffort?: ReasoningEffort;
   reasoningByModel?: Record<string, ReasoningEffort>;
   sttProvider?: SttProvider;
   sttOpenaiVerified?: boolean;
   sttOpenaiVerifyMessage?: string;
   openaiAvailableModels?: string[];
+  openaiEmbeddingModels?: string[];
   openaiMcpServerUrl: string;
   openaiVerified: boolean;
   openaiVerifyMessage: string;
@@ -717,13 +722,13 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
         'Тексты разбиты на смысловые чанки по 700 символов с перекрытием 120 символов и сохранены в индекс.',
       toolsCalledRu: ['Чанкинг и векторизация'],
       status: 'success',
-      model: 'text-embedding-3-small',
+      model: 'text-embedding-3-large',
       promptTokens: 1820,
       completionTokens: 0,
       totalTokens: 1820,
       durationSec: 0.8,
-      costUsd: 0.000036,
-      costRub: convertUsdToRub(0.000036),
+      costUsd: 0.000237,
+      costRub: convertUsdToRub(0.000237),
     },
     {
       id: 'log-seed-3',
@@ -806,6 +811,7 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
       openaiBaseUrl: process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1',
       openaiModel: 'gpt-6.2-luna',
       openaiCheckModel: 'gpt-6.2-luna',
+      callModel: DEFAULT_CALL_MODEL,
       reasoningEffort: 'medium',
       sttProvider: 'nemotron',
       sttOpenaiVerified: false,
@@ -873,6 +879,14 @@ class WorkspaceStore {
         log.model = log.id === 'log-seed-1' ? 'gpt-6-terra' : 'gpt-6-luna';
         changed = true;
       }
+      if (log.id === 'log-seed-2' && log.model === 'text-embedding-3-small') {
+        log.model = 'text-embedding-3-large';
+        changed = true;
+      }
+    }
+    if (!isCallModelId(this.db.settings.callModel)) {
+      this.db.settings.callModel = DEFAULT_CALL_MODEL;
+      changed = true;
     }
     if (!Array.isArray(this.db.telegramGroups)) {
       this.db.telegramGroups = [];
@@ -1081,7 +1095,7 @@ class WorkspaceStore {
     const dialogModel =
       resolvedSavedModel && availableModels.includes(resolvedSavedModel)
         ? resolvedSavedModel
-        : rawSavedModel || availableModels[0] || 'gpt-6.2-sol';
+        : rawSavedModel || availableModels[0] || 'gpt-6.2-luna';
 
     const defaultCheckModel = getDefaultEchoCheckModelId(baseUrl, availableModels);
     const rawSavedCheck = isEchoCheckModelId(this.db.settings.openaiCheckModel)
@@ -1119,11 +1133,16 @@ class WorkspaceStore {
     const sttProvider: SttProvider =
       this.db.settings.sttProvider === 'openai_whisper' ? 'openai_whisper' : 'nemotron';
 
+    const callModel: CallModelId = isCallModelId(this.db.settings.callModel)
+      ? this.db.settings.callModel
+      : DEFAULT_CALL_MODEL;
+
     return {
       hasOpenaiKey: Boolean(openai),
       openaiBaseUrl: baseUrl,
       openaiModel: dialogModel,
       openaiCheckModel: checkModel,
+      callModel,
       reasoningEffort,
       reasoningByModel,
       sttProvider,

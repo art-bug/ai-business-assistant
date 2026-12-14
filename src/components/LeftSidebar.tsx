@@ -25,6 +25,8 @@ import type {
 interface LeftSidebarProps {
   language: Language;
   widthPercent: number;
+  collapsed?: boolean;
+  isResizing?: boolean;
   leftTab: LeftTab;
   onLeftTabChange: (tab: LeftTab) => void;
   viewMode: ActiveViewMode;
@@ -49,6 +51,8 @@ const TOOL_ITEMS: Array<{ id: ToolContextId; icon: typeof CheckSquare }> = [
 export function LeftSidebar({
   language,
   widthPercent,
+  collapsed = false,
+  isResizing = false,
   leftTab,
   onLeftTabChange,
   viewMode,
@@ -89,9 +93,23 @@ export function LeftSidebar({
 
   return (
     <aside
-      style={{ width: `${widthPercent}%` }}
-      className="h-full shrink-0 flex flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none overflow-hidden"
+      aria-hidden={collapsed}
+      style={{ width: collapsed ? '0%' : `${widthPercent}%` }}
+      className={`h-full shrink-0 flex flex-col bg-white dark:bg-slate-900 select-none overflow-hidden ${
+        collapsed
+          ? 'border-r-0 pointer-events-none'
+          : 'border-r border-slate-200 dark:border-slate-800'
+      } ${
+        isResizing
+          ? ''
+          : 'transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]'
+      }`}
     >
+      <div
+        className={`flex-1 min-h-0 flex flex-col min-w-[200px] transition-opacity duration-200 ${
+          collapsed ? 'opacity-0' : 'opacity-100'
+        }`}
+      >
       {/* 2 Tabs: Chats | Tools */}
       <div className="shrink-0 px-2.5 pt-3 pb-2 border-b border-slate-200 dark:border-slate-800">
         <div
@@ -299,6 +317,7 @@ export function LeftSidebar({
             <span className="truncate">{t.settings}</span>
           </button>
         </div>
+      </div>
       </div>
     </aside>
   );
