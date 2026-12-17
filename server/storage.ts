@@ -884,6 +884,10 @@ class WorkspaceStore {
         changed = true;
       }
     }
+    if ((this.db.settings.callModel as string | undefined) === 'gpt-realtime-1.5') {
+      this.db.settings.callModel = 'gpt-live';
+      changed = true;
+    }
     if (!isCallModelId(this.db.settings.callModel)) {
       this.db.settings.callModel = DEFAULT_CALL_MODEL;
       changed = true;

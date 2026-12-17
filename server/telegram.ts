@@ -581,7 +581,7 @@ export async function verifyTelegramBotConnection(params?: {
     db.settings.telegramBotUsername = username;
     if (typeof params?.botName === 'string' && params.botName.trim()) {
       db.settings.telegramBotName = params.botName.trim();
-    } else if (!db.settings.telegramBotName?.trim()) {
+    } else {
       db.settings.telegramBotName = firstName || (username ? `@${username}` : 'Telegram Bot');
     }
     db.settings.telegramVerified = true;

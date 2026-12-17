@@ -385,23 +385,23 @@ export const CALL_MODELS: Array<{
     descEn: 'Default · real-time voice dialogue',
   },
   {
-    id: 'gpt-realtime-1.5',
-    labelRu: 'GPT Realtime 1.5',
-    labelEn: 'GPT Realtime 1.5',
+    id: 'gpt-live',
+    labelRu: 'GPT Live',
+    labelEn: 'GPT Live',
     descRu: 'Голосовой диалог OpenAI в реальном времени',
     descEn: 'OpenAI real-time voice dialogue',
   },
 ];
 
 export function isCallModelId(val: unknown): val is CallModelId {
-  return val === 'gemini-4-live' || val === 'gpt-realtime-1.5';
+  return val === 'gemini-4-live' || val === 'gpt-live';
 }
 
 const NON_CHAT_PROVIDER_PATTERN =
   /^(~|black-forest-labs\/|elevenlabs\/|deepgram\/|assemblyai\/|heygen\/|recraft\/|runway\/|meshy\/|tripo3d\/|hyper3d\/|voyageai\/|sentence-transformers\/|intfloat\/|baai\/|canopylabs\/|krea\/|sourceful\/|kwaivgi\/|thenlper\/)/i;
 
 const NON_CHAT_MODEL_PATTERN =
-  /(embedding|embed-|rerank|whisper|transcribe|\btts\b|speech|dall-e|moderation|realtime|sora|audio|video|flux|seedream|seedance|seed3d|\bveo-|\blyria|\bchirp|nano-banana|grok-stt|imagine-video|happywan|happyhorse|\bwan-\d|safeguard|orpheus|upscale|-edit$|nemotron|voyage-|mai-voice|trellis-|-asr-|parakeet-|-stt\b|kokoro-|\bcsm-|hunyuan-3d|hy-world|-guard-|-decisions\b|-decision-|-decider-|(?:^|[-_/.:])(astra|fable|deep-research|multi-agent)(?:$|[-_/.:]))/i;
+  /(embedding|embed-|rerank|whisper|transcribe|\btts\b|speech|dall-e|moderation|realtime|gpt-live|sora|audio|video|flux|seedream|seedance|seed3d|\bveo-|\blyria|\bchirp|nano-banana|grok-stt|imagine-video|happywan|happyhorse|\bwan-\d|safeguard|orpheus|upscale|-edit$|nemotron|voyage-|mai-voice|trellis-|-asr-|parakeet-|-stt\b|kokoro-|\bcsm-|hunyuan-3d|hy-world|-guard-|-decisions\b|-decision-|-decider-|(?:^|[-_/.:])(astra|fable|deep-research|multi-agent)(?:$|[-_/.:]))/i;
 
 const HEAVY_CHAT_MODEL_PATTERN =
   /(?:^|[-_/.:])(astra|fable|sol|carbon|opus|ultra|heavy|max|large|pro|deep-research|multi-agent)(?:$|[-_/.:])/i;

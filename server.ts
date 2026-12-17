@@ -274,7 +274,7 @@ async function startServer() {
       module: 'settings',
       actionType: 'Настройка модели для звонков',
       decisionSummary: `Выбрана модель для звонков: ${
-        callModel === 'gpt-realtime-1.5' ? 'GPT Realtime 1.5' : 'Gemini 4 Live'
+        callModel === 'gpt-live' ? 'GPT Live' : 'Gemini 4 Live'
       }`,
       reasoningSummary: 'Параметры голосового диалога в реальном времени сохранены.',
       toolsCalledRu: ['Сохранение настроек'],

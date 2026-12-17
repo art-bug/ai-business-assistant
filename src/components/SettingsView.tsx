@@ -150,9 +150,6 @@ export function SettingsView({
     },
   );
 
-  const [telegramBotName, setTelegramBotName] = useState(
-    settings.telegramBotName || '',
-  );
   const [telegramToken, setTelegramToken] = useState('');
   const [telegramBusy, setTelegramBusy] = useState(false);
   const [telegramStatusText, setTelegramStatusText] = useState(
@@ -191,12 +188,6 @@ export function SettingsView({
       isCallModelId(settings.callModel) ? settings.callModel : DEFAULT_CALL_MODEL,
     );
   }, [settings.callModel]);
-
-  useEffect(() => {
-    if (settings.telegramBotName !== undefined) {
-      setTelegramBotName(settings.telegramBotName || '');
-    }
-  }, [settings.telegramBotName]);
 
   useEffect(() => {
     if (settings.nemotronStatus) {
@@ -601,14 +592,12 @@ export function SettingsView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          botName: telegramBotName.trim(),
           token: telegramToken.trim() || undefined,
         }),
       });
       const data = (await res.json()) as { settings: SettingsStatus };
       if (data.settings) {
         onSettingsUpdated(data.settings);
-        setTelegramBotName(data.settings.telegramBotName || '');
       }
       setTelegramToken('');
       setTelegramStatusOk(null);
@@ -630,7 +619,6 @@ export function SettingsView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          botName: telegramBotName.trim(),
           token: telegramToken.trim() || undefined,
         }),
       });
@@ -643,7 +631,6 @@ export function SettingsView({
       setTelegramStatusText(data.message);
       if (data.settings) {
         onSettingsUpdated(data.settings);
-        setTelegramBotName(data.settings.telegramBotName || '');
       }
       if (data.ok) setTelegramToken('');
       onLogRefresh();
@@ -1133,7 +1120,7 @@ export function SettingsView({
               )}
             </div>
 
-            {/* 3. Telegram Bot Name & Token */}
+            {/* 3. Telegram Bot Token */}
             <div className="space-y-2.5 pb-5 border-b border-slate-300 dark:border-slate-600">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -1144,28 +1131,6 @@ export function SettingsView({
                     @{settings.telegramBotUsername}
                   </span>
                 )}
-              </div>
-
-              <div>
-                <label
-                  htmlFor="telegram-bot-name"
-                  className="block text-[11px] text-slate-500 mb-1"
-                >
-                  {language === 'ru' ? 'Название бота' : 'Bot name'}
-                </label>
-                <input
-                  id="telegram-bot-name"
-                  data-testid="telegram-bot-name-input"
-                  type="text"
-                  value={telegramBotName}
-                  onChange={(e) => setTelegramBotName(e.target.value)}
-                  placeholder={
-                    language === 'ru'
-                      ? 'Например: FocusDesk Ассистент'
-                      : 'e.g., FocusDesk Assistant'
-                  }
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500"
-                />
               </div>
 
               <div>

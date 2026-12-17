@@ -262,21 +262,21 @@ export function attachLiveCallWebSocket(
       return;
     }
 
-    // GPT Realtime 1.5 path
+    // GPT Live path
     const openAiKey = store.getOpenAiKey().trim();
     if (!openAiKey) {
       sendJson({
         type: 'error',
         message:
           language === 'en'
-            ? 'API key is not configured in Settings -> Access for GPT Realtime 1.5.'
-            : 'Укажите API-ключ в разделе «Настройки -> Доступы» для звонков через GPT Realtime 1.5.',
+            ? 'API key is not configured in Settings -> Access for GPT Live.'
+            : 'Укажите API-ключ в разделе «Настройки -> Доступы» для звонков через GPT Live.',
       });
       safeCloseClient(1008, 'Missing OpenAI API key');
       return;
     }
 
-    const upstreamUrl = buildOpenAiRealtimeWsUrl(store.getOpenAiBaseUrl(), 'gpt-realtime-1.5');
+    const upstreamUrl = buildOpenAiRealtimeWsUrl(store.getOpenAiBaseUrl(), 'gpt-live');
     let closed = false;
     const upstreamWs = new WebSocket(upstreamUrl, {
       headers: {
@@ -299,7 +299,7 @@ export function attachLiveCallWebSocket(
           },
         }),
       );
-      sendJson({ type: 'ready', model: 'gpt-realtime-1.5' });
+      sendJson({ type: 'ready', model: 'gpt-live' });
     });
 
     upstreamWs.on('message', (data) => {
@@ -325,7 +325,7 @@ export function attachLiveCallWebSocket(
         } else if (ev.type === 'error') {
           sendJson({
             type: 'error',
-            message: ev.error?.message || 'Ошибка GPT Realtime 1.5',
+            message: ev.error?.message || 'Ошибка GPT Live',
           });
         }
       } catch {
@@ -336,7 +336,7 @@ export function attachLiveCallWebSocket(
     upstreamWs.on('error', (err) => {
       sendJson({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Ошибка подключения к GPT Realtime 1.5',
+        message: err instanceof Error ? err.message : 'Ошибка подключения к GPT Live',
       });
     });
 
@@ -378,12 +378,12 @@ export function attachLiveCallWebSocket(
       const durationSec = roundDurationSec(Date.now() - startedAt);
       store.addLog({
         module: 'chat',
-        actionType: 'Голосовой звонок (GPT Realtime 1.5)',
+        actionType: 'Голосовой звонок (GPT Live)',
         decisionSummary: `Голосовой сеанс завершён (${durationSec} с)`,
-        reasoningSummary: 'Двусторонний голосовой поток через GPT Realtime 1.5.',
-        toolsCalledRu: ['Голосовой звонок (GPT Realtime 1.5)'],
+        reasoningSummary: 'Двусторонний голосовой поток через GPT Live.',
+        toolsCalledRu: ['Голосовой звонок (GPT Live)'],
         status: 'success',
-        model: 'gpt-realtime-1.5',
+        model: 'gpt-live',
         promptTokens: 0,
         completionTokens: 0,
         totalTokens: 0,

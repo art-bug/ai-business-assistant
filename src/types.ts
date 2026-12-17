@@ -27,7 +27,7 @@ export type DialogModelId = string;
 export type EchoCheckModelId = string;
 export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh';
 export type SttProvider = 'nemotron' | 'openai_whisper';
-export type CallModelId = 'gemini-4-live' | 'gpt-realtime-1.5';
+export type CallModelId = 'gemini-4-live' | 'gpt-live';
 
 export interface ReasoningStep {
   id: string;

@@ -50,7 +50,7 @@ const MODEL_RATES: Record<string, ModelRate> = {
   'text-embedding-v3': { inputPer1M: 0.05, outputPer1M: 0.0 },
   'mistral-embed': { inputPer1M: 0.1, outputPer1M: 0.0 },
   'gemini-4-live': { inputPer1M: 3.0, outputPer1M: 12.0 },
-  'gpt-realtime-1.5': { inputPer1M: 4.0, outputPer1M: 16.0 },
+  'gpt-live': { inputPer1M: 4.0, outputPer1M: 16.0 },
 };
 
 export function calculateCostUsd(
