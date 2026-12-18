@@ -54,19 +54,22 @@ import {
 } from './server/telegram.ts';
 import {
   attachLiveCallWebSocket,
+  verifyCallConnection,
 } from './server/liveCall.ts';
 import {
   detectApiProvider,
   getDefaultEchoCheckModelId,
-  isCallModelId,
   isDialogModelId,
   isEchoCheckModelId,
+  isEndpointConnectionMode,
   isReasoningEffort,
+  normalizeCallModelId,
 } from './src/models.ts';
 import type {
   ChatMessage,
   ChatSession,
   DocumentItem,
+  EndpointConnectionMode,
   ReasoningEffort,
 } from './src/types.ts';
 
@@ -175,7 +178,12 @@ async function startServer() {
     }
 
     const activeKey = store.getOpenAiKey();
+    const shouldTryMcpDiscovery =
+      typeof openaiBaseUrl === 'string' ||
+      typeof apiKey === 'string' ||
+      typeof mcpServerUrl === 'string';
     if (
+      shouldTryMcpDiscovery &&
       store.getOpenAiBaseUrl() === DEFAULT_OPENAI_BASE_URL &&
       db.settings.openaiMcpServerUrl &&
       activeKey &&
@@ -262,20 +270,78 @@ async function startServer() {
   });
 
   app.post('/api/settings/call', (req, res) => {
-    const { callModel } = req.body as { callModel?: string };
+    const {
+      callModel,
+      callEndpointMode,
+      callBaseUrl,
+      callApiKey,
+      clearCallApiKey,
+    } = req.body as {
+      callModel?: string;
+      callEndpointMode?: string;
+      callBaseUrl?: string;
+      callApiKey?: string;
+      clearCallApiKey?: boolean;
+    };
     const db = store.getDb();
-    if (!isCallModelId(callModel)) {
-      res.status(400).json({ error: 'Неподдерживаемая модель звонка' });
-      return;
+
+    let targetModel = store.getActiveCallModelId();
+    if (callModel !== undefined) {
+      const normalized = normalizeCallModelId(callModel);
+      if (!normalized) {
+        res.status(400).json({ error: 'Неподдерживаемая модель звонка' });
+        return;
+      }
+      targetModel = normalized;
+      db.settings.callModel = normalized;
+      store.syncActiveCallMirror();
     }
-    db.settings.callModel = callModel;
+
+    const patch: {
+      endpointMode?: EndpointConnectionMode;
+      baseUrl?: string;
+      verified?: boolean;
+      verifyMessage?: string;
+    } = {};
+
+    if (isEndpointConnectionMode(callEndpointMode)) {
+      patch.endpointMode = callEndpointMode;
+      patch.verified = false;
+    }
+
+    if (typeof callBaseUrl === 'string') {
+      const trimmedUrl = callBaseUrl.trim();
+      try {
+        patch.baseUrl = trimmedUrl ? validateOpenAiBaseUrl(trimmedUrl) : '';
+        patch.verified = false;
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
+    }
+
+    if (clearCallApiKey === true) {
+      store.setCallApiKey(targetModel, null);
+      patch.verified = false;
+      patch.verifyMessage = 'Отдельный токен удалён';
+    } else if (typeof callApiKey === 'string' && callApiKey.trim()) {
+      store.setCallApiKey(targetModel, callApiKey.trim());
+      patch.verified = false;
+      patch.verifyMessage = 'Токен сохранён, ожидает проверки';
+    }
+
+    if (Object.keys(patch).length > 0) {
+      store.updateCallConfig(targetModel, patch);
+    }
+
     store.saveDb();
+    const targetLabel = targetModel === 'gpt-live-1.1' ? 'GPT Live 1.1' : 'Gemini 4 Live';
     store.addLog({
       module: 'settings',
       actionType: 'Настройка модели для звонков',
-      decisionSummary: `Выбрана модель для звонков: ${
-        callModel === 'gpt-live' ? 'GPT Live' : 'Gemini 4 Live'
-      }`,
+      decisionSummary: `Сохранены параметры звонка (${targetLabel}, URL: ${store.getCallBaseUrl(targetModel)})`,
       reasoningSummary: 'Параметры голосового диалога в реальном времени сохранены.',
       toolsCalledRu: ['Сохранение настроек'],
       status: 'info',
@@ -286,6 +352,69 @@ async function startServer() {
       costUsd: 0,
     });
     res.json({ settings: store.getPublicSettingsStatus() });
+  });
+
+  app.post('/api/settings/call/verify', async (req, res) => {
+    const { callModel, callEndpointMode, callBaseUrl, callApiKey } = req.body as {
+      callModel?: string;
+      callEndpointMode?: string;
+      callBaseUrl?: string;
+      callApiKey?: string;
+    };
+    const db = store.getDb();
+
+    let targetModel = store.getActiveCallModelId();
+    if (callModel !== undefined) {
+      const normalized = normalizeCallModelId(callModel);
+      if (!normalized) {
+        res.status(400).json({ ok: false, message: 'Неподдерживаемая модель звонка' });
+        return;
+      }
+      targetModel = normalized;
+      db.settings.callModel = normalized;
+      store.syncActiveCallMirror();
+    }
+
+    const patch: {
+      endpointMode?: EndpointConnectionMode;
+      baseUrl?: string;
+    } = {};
+
+    if (isEndpointConnectionMode(callEndpointMode)) {
+      patch.endpointMode = callEndpointMode;
+    }
+
+    if (typeof callBaseUrl === 'string') {
+      const trimmedUrl = callBaseUrl.trim();
+      try {
+        patch.baseUrl = trimmedUrl ? validateOpenAiBaseUrl(trimmedUrl) : '';
+      } catch (err) {
+        res.status(400).json({
+          ok: false,
+          message: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
+    }
+
+    if (Object.keys(patch).length > 0) {
+      store.updateCallConfig(targetModel, patch);
+    }
+
+    if (typeof callApiKey === 'string' && callApiKey.trim()) {
+      store.setCallApiKey(targetModel, callApiKey.trim());
+    }
+
+    const result = await verifyCallConnection({ callModelOverride: targetModel });
+    store.updateCallConfig(targetModel, {
+      verified: result.ok,
+      verifyMessage: result.message,
+    });
+    store.saveDb();
+    res.status(result.ok ? 200 : 400).json({
+      ...result,
+      settings: store.getPublicSettingsStatus(),
+    });
   });
 
   app.post('/api/settings/openai/verify', async (req, res) => {
@@ -421,15 +550,44 @@ async function startServer() {
   });
 
   app.post('/api/settings/stt', (req, res) => {
-    const { sttProvider, sttApiKey } = req.body as {
+    const {
+      sttProvider,
+      sttEndpointMode,
+      sttBaseUrl,
+      sttApiKey,
+      clearSttApiKey,
+    } = req.body as {
       sttProvider?: string;
+      sttEndpointMode?: string;
+      sttBaseUrl?: string;
       sttApiKey?: string;
+      clearSttApiKey?: boolean;
     };
     const db = store.getDb();
     if (sttProvider === 'nemotron' || sttProvider === 'openai_whisper') {
       db.settings.sttProvider = sttProvider;
     }
-    if (typeof sttApiKey === 'string' && sttApiKey.trim()) {
+    if (isEndpointConnectionMode(sttEndpointMode)) {
+      db.settings.sttEndpointMode = sttEndpointMode;
+      db.settings.sttOpenaiVerified = false;
+    }
+    if (typeof sttBaseUrl === 'string') {
+      const trimmedUrl = sttBaseUrl.trim();
+      try {
+        db.settings.sttBaseUrl = trimmedUrl ? validateOpenAiBaseUrl(trimmedUrl) : '';
+        db.settings.sttOpenaiVerified = false;
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
+    }
+    if (clearSttApiKey === true) {
+      delete db.settings.secrets.sttOpenaiApiKeyEnc;
+      db.settings.sttOpenaiVerified = false;
+      db.settings.sttOpenaiVerifyMessage = 'Отдельный токен удалён';
+    } else if (typeof sttApiKey === 'string' && sttApiKey.trim()) {
       db.settings.secrets.sttOpenaiApiKeyEnc = encryptSecret(sttApiKey.trim());
       db.settings.sttOpenaiVerified = false;
       db.settings.sttOpenaiVerifyMessage = 'Токен сохранён, ожидает проверки';
@@ -438,9 +596,11 @@ async function startServer() {
     store.addLog({
       module: 'settings',
       actionType: 'Настройка серверной речи (STT)',
-      decisionSummary: `Выбран движок речи: ${
-        db.settings.sttProvider === 'openai_whisper' ? 'OpenAI Whisper' : 'NVIDIA Nemotron'
-      }`,
+      decisionSummary: `Сохранены параметры STT (${
+        db.settings.sttProvider === 'openai_whisper'
+          ? `OpenAI GPT-Transcribe, URL: ${store.getSttBaseUrl()}`
+          : 'NVIDIA Nemotron'
+      })`,
       reasoningSummary: 'Параметры серверной расшифровки речи сохранены.',
       toolsCalledRu: ['Сохранение настроек'],
       status: 'info',
@@ -454,8 +614,31 @@ async function startServer() {
   });
 
   app.post('/api/settings/stt/verify', async (req, res) => {
-    const { sttApiKey } = req.body as { sttApiKey?: string };
+    const { sttProvider, sttEndpointMode, sttBaseUrl, sttApiKey } = req.body as {
+      sttProvider?: string;
+      sttEndpointMode?: string;
+      sttBaseUrl?: string;
+      sttApiKey?: string;
+    };
     const db = store.getDb();
+    if (sttProvider === 'nemotron' || sttProvider === 'openai_whisper') {
+      db.settings.sttProvider = sttProvider;
+    }
+    if (isEndpointConnectionMode(sttEndpointMode)) {
+      db.settings.sttEndpointMode = sttEndpointMode;
+    }
+    if (typeof sttBaseUrl === 'string') {
+      const trimmedUrl = sttBaseUrl.trim();
+      try {
+        db.settings.sttBaseUrl = trimmedUrl ? validateOpenAiBaseUrl(trimmedUrl) : '';
+      } catch (err) {
+        res.status(400).json({
+          ok: false,
+          message: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
+    }
     if (typeof sttApiKey === 'string' && sttApiKey.trim()) {
       db.settings.secrets.sttOpenaiApiKeyEnc = encryptSecret(sttApiKey.trim());
     }

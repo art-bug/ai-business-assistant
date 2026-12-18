@@ -287,28 +287,72 @@ export async function verifyOpenAiEcho(
 
 export async function verifyWhisperOpenAiToken(
   apiKeyOverride?: string,
+  baseUrlOverride?: string,
 ): Promise<{ ok: boolean; message: string; durationSec: number }> {
   const started = Date.now();
+  const sttMode = store.getSttEndpointMode();
   const apiKey = (apiKeyOverride || store.getSttOpenAiKey()).trim();
-  if (!apiKey) {
+  let effectiveBaseUrl = store.getSttBaseUrl().trim();
+  if (typeof baseUrlOverride === 'string' && baseUrlOverride.trim()) {
+    effectiveBaseUrl = validateOpenAiBaseUrl(baseUrlOverride);
+  }
+  if (sttMode === 'custom' && !effectiveBaseUrl) {
     return {
       ok: false,
-      message: 'Введите токен OpenAI для Whisper',
+      message: 'Укажите кастомный Base URL для распознавания речи',
       durationSec: 0,
     };
   }
-  const client = createOpenAiClient(apiKey, DEFAULT_OPENAI_BASE_URL);
+  if (!apiKey) {
+    return {
+      ok: false,
+      message:
+        sttMode === 'default'
+          ? 'Задайте общий API-токен в блоке «Доступы»'
+          : 'Укажите отдельный токен для транскрибации (общий токен в этом режиме не используется)',
+      durationSec: 0,
+    };
+  }
+  const client = createOpenAiClient(apiKey, effectiveBaseUrl);
+  const candidates = ['gpt-transcribe', 'gpt-live-transcribe', 'whisper-1'];
+  let verifiedModel = '';
   try {
-    await client.models.retrieve('whisper-1');
+    let lastLookupErr: unknown = null;
+    for (const candidate of candidates) {
+      try {
+        await client.models.retrieve(candidate);
+        verifiedModel = candidate;
+        lastLookupErr = null;
+        break;
+      } catch (err) {
+        lastLookupErr = err;
+        const status = (err as { status?: number })?.status;
+        if (status !== 400 && status !== 404) {
+          throw err;
+        }
+      }
+    }
+
+    if (!verifiedModel) {
+      const list = await client.models.list();
+      const matched = list.data.find((m) =>
+        /(gpt-transcribe|gpt-live-transcribe|whisper)/i.test(m.id),
+      );
+      verifiedModel = matched?.id || candidates[0];
+      if (!list.data.length && lastLookupErr) {
+        throw lastLookupErr;
+      }
+    }
+
     const durationSec = roundDurationSec(Date.now() - started);
     store.addLog({
       module: 'settings',
-      actionType: 'Проверка токена OpenAI Whisper (STT)',
-      decisionSummary: 'Токен OpenAI для модели whisper-1 подтверждён',
-      reasoningSummary: 'Проверен доступ к модели whisper-1 на api.openai.com.',
-      toolsCalledRu: ['Проверка доступа OpenAI Whisper'],
+      actionType: 'Проверка STT (GPT-Transcribe / Whisper)',
+      decisionSummary: `Подключение подтверждено (${verifiedModel}, ${effectiveBaseUrl})`,
+      reasoningSummary: `Проверен доступ к модели ${verifiedModel} по адресу ${effectiveBaseUrl}.`,
+      toolsCalledRu: ['Проверка доступа STT'],
       status: 'success',
-      model: 'whisper-1',
+      model: verifiedModel,
       promptTokens: 0,
       completionTokens: 0,
       totalTokens: 0,
@@ -317,7 +361,7 @@ export async function verifyWhisperOpenAiToken(
     });
     return {
       ok: true,
-      message: 'Токен OpenAI подтверждён, модель whisper-1 доступна',
+      message: `Подключение подтверждено (${effectiveBaseUrl}), доступна модель ${verifiedModel}`,
       durationSec,
     };
   } catch (err) {
@@ -325,12 +369,12 @@ export async function verifyWhisperOpenAiToken(
     const errMsg = err instanceof Error ? err.message : String(err);
     store.addLog({
       module: 'settings',
-      actionType: 'Проверка токена OpenAI Whisper (STT)',
-      decisionSummary: 'Ошибка проверки токена OpenAI Whisper',
+      actionType: 'Проверка STT (GPT-Transcribe / Whisper)',
+      decisionSummary: `Ошибка проверки STT (${effectiveBaseUrl})`,
       reasoningSummary: errMsg,
-      toolsCalledRu: ['Проверка доступа OpenAI Whisper'],
+      toolsCalledRu: ['Проверка доступа STT'],
       status: 'error',
-      model: 'whisper-1',
+      model: candidates[0],
       promptTokens: 0,
       completionTokens: 0,
       totalTokens: 0,
@@ -384,17 +428,23 @@ export async function transcribeAudioWithOpenAi(
   let candidates: string[];
 
   if (sttProvider === 'openai_whisper') {
-    const dedicatedKey = store.getDedicatedSttOpenAiKey();
-    const keyToUse = dedicatedKey || store.getOpenAiKey();
-    if (!keyToUse) {
+    const sttMode = store.getSttEndpointMode();
+    const keyToUse = store.getSttOpenAiKey().trim();
+    const baseUrlToUse = store.getSttBaseUrl().trim();
+    if (sttMode === 'custom' && !baseUrlToUse) {
       throw new Error(
-        'Токен OpenAI для Whisper не настроен. Укажите его в разделе «Настройки -> Серверная речь».',
+        'Укажите кастомный Base URL в разделе «Настройки -> Серверная речь (STT)».',
       );
     }
-    client = dedicatedKey
-      ? createOpenAiClient(dedicatedKey, DEFAULT_OPENAI_BASE_URL)
-      : createOpenAiClient(keyToUse);
-    candidates = ['whisper-1', 'gpt-transcribe'];
+    if (!keyToUse) {
+      throw new Error(
+        sttMode === 'default'
+          ? 'Задайте общий API-токен в блоке «Доступы».'
+          : 'Укажите отдельный токен в разделе «Настройки -> Серверная речь (STT)» (общий токен в этом режиме не используется).',
+      );
+    }
+    client = createOpenAiClient(keyToUse, baseUrlToUse);
+    candidates = ['gpt-transcribe', 'gpt-live-transcribe', 'whisper-1'];
   } else {
     const apiKey = store.getOpenAiKey();
     if (!apiKey) {
@@ -454,7 +504,8 @@ export async function transcribeAudioWithOpenAi(
   const audioDurationSec = Number(resp.duration ?? 15);
   const costUsd = calculateWhisperCostUsd(audioDurationSec);
   const text = (resp.text || '').trim();
-  const providerLabel = sttProvider === 'openai_whisper' ? 'OpenAI Whisper' : 'NVIDIA Nemotron';
+  const providerLabel =
+    sttProvider === 'openai_whisper' ? 'OpenAI GPT-Transcribe (Whisper)' : 'NVIDIA Nemotron';
 
   store.addLog({
     module: 'meetings',

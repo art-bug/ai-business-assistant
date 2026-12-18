@@ -7,6 +7,7 @@ import type {
   ChatSession,
   DecisionCostLogEntry,
   DocumentItem,
+  EndpointConnectionMode,
   MeetingItem,
   RagChunk,
   ReasoningEffort,
@@ -18,23 +19,38 @@ import type {
 } from '../src/types.ts';
 import {
   DEFAULT_CALL_MODEL,
+  DEFAULT_GOOGLE_LIVE_BASE_URL,
+  DEFAULT_OPENAI_BASE_URL,
   getAvailableDialogModels,
+  getCallModelOfficialBaseUrl,
   getDefaultEchoCheckModelId,
+  getEchoCheckModels,
   getModelReasoningSpec,
-  isCallModelId,
+  getSttProviderOfficialBaseUrl,
   isChatCapableModelId,
   isDialogModelId,
   isEchoCheckModelId,
+  isEndpointConnectionMode,
   isReasoningEffort,
   matchDefaultModelId,
+  normalizeCallModelId,
   resolveGatewayModelId,
 } from '../src/models.ts';
 import { getNemotronStatus } from './nemotron.ts';
 import { convertUsdToRub } from './pricing.ts';
 
+export interface StoredCallModelConfig {
+  endpointMode: EndpointConnectionMode;
+  baseUrl: string;
+  verified: boolean;
+  verifyMessage: string;
+}
+
 export interface StoredSecrets {
   openaiApiKeyEnc?: string;
   sttOpenaiApiKeyEnc?: string;
+  callApiKeyEnc?: string;
+  callApiKeysEnc?: Partial<Record<CallModelId, string>>;
   mcpAuthTokenEnc?: string;
   todoistApiTokenEnc?: string;
   telegramBotTokenEnc?: string;
@@ -45,13 +61,21 @@ export interface StoredSecrets {
 }
 
 export interface StoredSettings {
+  modelCatalogVersion?: number;
   openaiBaseUrl?: string;
   openaiModel: string;
   openaiCheckModel: string;
   callModel?: CallModelId;
+  callEndpointMode?: EndpointConnectionMode;
+  callBaseUrl?: string;
+  callVerified?: boolean;
+  callVerifyMessage?: string;
+  callConfigs?: Partial<Record<CallModelId, StoredCallModelConfig>>;
   reasoningEffort?: ReasoningEffort;
   reasoningByModel?: Record<string, ReasoningEffort>;
   sttProvider?: SttProvider;
+  sttEndpointMode?: EndpointConnectionMode;
+  sttBaseUrl?: string;
   sttOpenaiVerified?: boolean;
   sttOpenaiVerifyMessage?: string;
   openaiAvailableModels?: string[];
@@ -620,7 +644,7 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
         chatId: 'tool-calendar',
         role: 'assistant',
         content:
-          'Это чат раздела «Календарь». Подключите Google Calendar (Client ID, Secret и Redirect URI) в Настройках, чтобы я видел ваше реальное расписание на неделю и помогал планировать встречи.',
+          'Это чат раздела «Календарь». Подключите Google Calendar (Client ID, Client Secret и Callback URL из Google Cloud Console) в Настройках, чтобы я видел ваше реальное расписание на неделю и помогал планировать встречи.',
         createdAt: iso(300),
       },
     ],
@@ -703,7 +727,7 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
         'Выделены ключевые договоренности, проверено отсутствие дублей в задачах, сформированы предложения в Задачи и в чат Совещаний.',
       toolsCalledRu: ['Расшифровка аудио', 'Индексация в RAG', 'Генерация предложений задач'],
       status: 'success',
-      model: 'gpt-6-terra',
+      model: 'gpt-6.1-terra',
       promptTokens: 2450,
       completionTokens: 680,
       totalTokens: 3130,
@@ -808,12 +832,33 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
 
   const db: WorkspaceDatabase = {
     settings: {
+      modelCatalogVersion: 3,
       openaiBaseUrl: process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1',
-      openaiModel: 'gpt-6.2-luna',
-      openaiCheckModel: 'gpt-6.2-luna',
+      openaiModel: 'gpt-6-luna',
+      openaiCheckModel: 'gpt-6-luna',
       callModel: DEFAULT_CALL_MODEL,
+      callEndpointMode: 'default',
+      callBaseUrl: '',
+      callVerified: false,
+      callVerifyMessage: '',
+      callConfigs: {
+        'gemini-4-live': {
+          endpointMode: 'default',
+          baseUrl: '',
+          verified: false,
+          verifyMessage: '',
+        },
+        'gpt-live-1.1': {
+          endpointMode: 'default',
+          baseUrl: '',
+          verified: false,
+          verifyMessage: '',
+        },
+      },
       reasoningEffort: 'medium',
       sttProvider: 'nemotron',
+      sttEndpointMode: 'default',
+      sttBaseUrl: '',
       sttOpenaiVerified: false,
       sttOpenaiVerifyMessage: '',
       openaiMcpServerUrl: '',
@@ -874,9 +919,53 @@ class WorkspaceStore {
 
   private ensureTelegramDefaults(): void {
     let changed = false;
+    const legacyModelRemap: Record<string, string> = {
+      'gpt-6.3-luna': 'gpt-6-luna',
+      'gpt-6.2-luna': 'gpt-6-luna',
+      'gpt-6.3-terra': 'gpt-6.1-terra',
+      'gpt-6.2-terra': 'gpt-6.1-terra',
+      'gpt-6-terra': 'gpt-6.1-terra',
+      'gemini-3.5-flash': 'gemini-4-hydrogen',
+      'deepseek-v4.1-flash': 'deepseek-flash',
+      'deepseek-reasoner': 'deepseek-flash',
+      'grok-4.3': 'grok-4-3',
+      'grok-4.7': 'grok-4-7',
+      'qwen4-plus': 'qwen4-max',
+    };
+    if ((this.db.settings.modelCatalogVersion ?? 0) < 3) {
+      if (!this.db.settings.openaiModel || legacyModelRemap[this.db.settings.openaiModel]) {
+        this.db.settings.openaiModel =
+          legacyModelRemap[this.db.settings.openaiModel || ''] || 'gpt-6-luna';
+      }
+      if (
+        !this.db.settings.openaiCheckModel ||
+        legacyModelRemap[this.db.settings.openaiCheckModel]
+      ) {
+        this.db.settings.openaiCheckModel =
+          legacyModelRemap[this.db.settings.openaiCheckModel || ''] || 'gpt-6-luna';
+      }
+      for (const msgList of Object.values(this.db.messages || {})) {
+        for (const msg of msgList) {
+          if (msg.metrics?.model && legacyModelRemap[msg.metrics.model]) {
+            msg.metrics.model = legacyModelRemap[msg.metrics.model];
+          }
+        }
+      }
+      for (const log of this.db.logs || []) {
+        if (log.id.startsWith('log-seed-')) {
+          if (log.model === 'gpt-4o') {
+            log.model = log.id === 'log-seed-1' ? 'gpt-6.1-terra' : 'gpt-6-luna';
+          } else if (log.model && legacyModelRemap[log.model]) {
+            log.model = legacyModelRemap[log.model];
+          }
+        }
+      }
+      this.db.settings.modelCatalogVersion = 3;
+      changed = true;
+    }
     for (const log of this.db.logs || []) {
       if (log.id.startsWith('log-seed-') && log.model === 'gpt-4o') {
-        log.model = log.id === 'log-seed-1' ? 'gpt-6-terra' : 'gpt-6-luna';
+        log.model = log.id === 'log-seed-1' ? 'gpt-6.1-terra' : 'gpt-6-luna';
         changed = true;
       }
       if (log.id === 'log-seed-2' && log.model === 'text-embedding-3-small') {
@@ -884,13 +973,70 @@ class WorkspaceStore {
         changed = true;
       }
     }
-    if ((this.db.settings.callModel as string | undefined) === 'gpt-realtime-1.5') {
-      this.db.settings.callModel = 'gpt-live';
+    const normalizedCallModel = normalizeCallModelId(this.db.settings.callModel);
+    if (normalizedCallModel && normalizedCallModel !== this.db.settings.callModel) {
+      this.db.settings.callModel = normalizedCallModel;
       changed = true;
-    }
-    if (!isCallModelId(this.db.settings.callModel)) {
+    } else if (!normalizedCallModel) {
       this.db.settings.callModel = DEFAULT_CALL_MODEL;
       changed = true;
+    }
+    const activeCallModel: CallModelId =
+      normalizeCallModelId(this.db.settings.callModel) || DEFAULT_CALL_MODEL;
+    if (!this.db.settings.secrets.callApiKeysEnc || typeof this.db.settings.secrets.callApiKeysEnc !== 'object') {
+      this.db.settings.secrets.callApiKeysEnc = {};
+      if (this.db.settings.secrets.callApiKeyEnc) {
+        this.db.settings.secrets.callApiKeysEnc[activeCallModel] =
+          this.db.settings.secrets.callApiKeyEnc;
+      }
+      changed = true;
+    }
+    if (!this.db.settings.callConfigs || typeof this.db.settings.callConfigs !== 'object') {
+      const legacyBase = (this.db.settings.callBaseUrl || '').trim();
+      const legacyMode: EndpointConnectionMode = isEndpointConnectionMode(
+        this.db.settings.callEndpointMode,
+      )
+        ? this.db.settings.callEndpointMode
+        : legacyBase
+          ? legacyBase.replace(/\/+$/, '').toLowerCase() === DEFAULT_OPENAI_BASE_URL.toLowerCase() ||
+            legacyBase.replace(/\/+$/, '').toLowerCase() === DEFAULT_GOOGLE_LIVE_BASE_URL.toLowerCase()
+            ? 'provider'
+            : 'custom'
+          : this.db.settings.secrets.callApiKeyEnc
+            ? 'provider'
+            : 'default';
+      this.db.settings.callConfigs = {
+        'gemini-4-live': {
+          endpointMode: activeCallModel === 'gemini-4-live' ? legacyMode : 'default',
+          baseUrl: activeCallModel === 'gemini-4-live' ? legacyBase : '',
+          verified:
+            activeCallModel === 'gemini-4-live' ? Boolean(this.db.settings.callVerified) : false,
+          verifyMessage:
+            activeCallModel === 'gemini-4-live' ? this.db.settings.callVerifyMessage || '' : '',
+        },
+        'gpt-live-1.1': {
+          endpointMode: activeCallModel === 'gpt-live-1.1' ? legacyMode : 'default',
+          baseUrl: activeCallModel === 'gpt-live-1.1' ? legacyBase : '',
+          verified:
+            activeCallModel === 'gpt-live-1.1' ? Boolean(this.db.settings.callVerified) : false,
+          verifyMessage:
+            activeCallModel === 'gpt-live-1.1' ? this.db.settings.callVerifyMessage || '' : '',
+        },
+      };
+      changed = true;
+    } else {
+      const modelIds: CallModelId[] = ['gemini-4-live', 'gpt-live-1.1'];
+      for (const mid of modelIds) {
+        if (!this.db.settings.callConfigs[mid]) {
+          this.db.settings.callConfigs[mid] = {
+            endpointMode: 'default',
+            baseUrl: '',
+            verified: false,
+            verifyMessage: '',
+          };
+          changed = true;
+        }
+      }
     }
     if (!Array.isArray(this.db.telegramGroups)) {
       this.db.telegramGroups = [];
@@ -1015,8 +1161,173 @@ class WorkspaceStore {
     return decryptSecret(this.db.settings.secrets.sttOpenaiApiKeyEnc);
   }
 
+  getSttEndpointMode(): EndpointConnectionMode {
+    if (isEndpointConnectionMode(this.db.settings.sttEndpointMode)) {
+      return this.db.settings.sttEndpointMode;
+    }
+    const dedicatedBase = this.getDedicatedSttBaseUrl();
+    if (dedicatedBase) {
+      return dedicatedBase.replace(/\/+$/, '').toLowerCase() ===
+        DEFAULT_OPENAI_BASE_URL.toLowerCase()
+        ? 'provider'
+        : 'custom';
+    }
+    if (this.getDedicatedSttOpenAiKey()) {
+      return 'provider';
+    }
+    return 'default';
+  }
+
   getSttOpenAiKey(): string {
-    return this.getDedicatedSttOpenAiKey() || this.getOpenAiKey();
+    if (this.getSttEndpointMode() === 'default') {
+      return this.getOpenAiKey();
+    }
+    return this.getDedicatedSttOpenAiKey();
+  }
+
+  getDedicatedSttBaseUrl(): string {
+    return (this.db.settings.sttBaseUrl || '').trim();
+  }
+
+  getSttBaseUrl(): string {
+    const mode = this.getSttEndpointMode();
+    if (mode === 'default') {
+      return this.getOpenAiBaseUrl();
+    }
+    if (mode === 'provider') {
+      return getSttProviderOfficialBaseUrl('openai_whisper') || DEFAULT_OPENAI_BASE_URL;
+    }
+    return this.getDedicatedSttBaseUrl();
+  }
+
+  getActiveCallModelId(): CallModelId {
+    return normalizeCallModelId(this.db.settings.callModel) || DEFAULT_CALL_MODEL;
+  }
+
+  getCallConfig(modelId?: CallModelId): StoredCallModelConfig {
+    const target = modelId || this.getActiveCallModelId();
+    const existing = this.db.settings.callConfigs?.[target];
+    if (existing) {
+      return {
+        endpointMode: isEndpointConnectionMode(existing.endpointMode)
+          ? existing.endpointMode
+          : 'default',
+        baseUrl: (existing.baseUrl || '').trim(),
+        verified: Boolean(existing.verified),
+        verifyMessage: existing.verifyMessage || '',
+      };
+    }
+    return {
+      endpointMode: 'default',
+      baseUrl: '',
+      verified: false,
+      verifyMessage: '',
+    };
+  }
+
+  updateCallConfig(
+    modelId: CallModelId,
+    patch: Partial<StoredCallModelConfig>,
+  ): StoredCallModelConfig {
+    if (!this.db.settings.callConfigs || typeof this.db.settings.callConfigs !== 'object') {
+      this.db.settings.callConfigs = {};
+    }
+    const current = this.getCallConfig(modelId);
+    const next: StoredCallModelConfig = {
+      endpointMode: isEndpointConnectionMode(patch.endpointMode)
+        ? patch.endpointMode
+        : current.endpointMode,
+      baseUrl: typeof patch.baseUrl === 'string' ? patch.baseUrl.trim() : current.baseUrl,
+      verified: typeof patch.verified === 'boolean' ? patch.verified : current.verified,
+      verifyMessage:
+        typeof patch.verifyMessage === 'string' ? patch.verifyMessage : current.verifyMessage,
+    };
+    this.db.settings.callConfigs[modelId] = next;
+    if (modelId === this.getActiveCallModelId()) {
+      this.db.settings.callEndpointMode = next.endpointMode;
+      this.db.settings.callBaseUrl = next.baseUrl;
+      this.db.settings.callVerified = next.verified;
+      this.db.settings.callVerifyMessage = next.verifyMessage;
+    }
+    return next;
+  }
+
+  setCallApiKey(modelId: CallModelId, apiKey?: string | null): void {
+    if (
+      !this.db.settings.secrets.callApiKeysEnc ||
+      typeof this.db.settings.secrets.callApiKeysEnc !== 'object'
+    ) {
+      this.db.settings.secrets.callApiKeysEnc = {};
+    }
+    if (apiKey && apiKey.trim()) {
+      const enc = encryptSecret(apiKey.trim());
+      this.db.settings.secrets.callApiKeysEnc[modelId] = enc;
+      if (modelId === this.getActiveCallModelId()) {
+        this.db.settings.secrets.callApiKeyEnc = enc;
+      }
+    } else {
+      delete this.db.settings.secrets.callApiKeysEnc[modelId];
+      if (modelId === this.getActiveCallModelId()) {
+        delete this.db.settings.secrets.callApiKeyEnc;
+      }
+    }
+  }
+
+  syncActiveCallMirror(): void {
+    const active = this.getActiveCallModelId();
+    const cfg = this.getCallConfig(active);
+    this.db.settings.callEndpointMode = cfg.endpointMode;
+    this.db.settings.callBaseUrl = cfg.baseUrl;
+    this.db.settings.callVerified = cfg.verified;
+    this.db.settings.callVerifyMessage = cfg.verifyMessage;
+    const enc = this.db.settings.secrets.callApiKeysEnc?.[active];
+    if (enc) {
+      this.db.settings.secrets.callApiKeyEnc = enc;
+    } else {
+      delete this.db.settings.secrets.callApiKeyEnc;
+    }
+  }
+
+  getDedicatedCallApiKey(modelId?: CallModelId): string {
+    const target = modelId || this.getActiveCallModelId();
+    const map = this.db.settings.secrets.callApiKeysEnc;
+    if (map && typeof map === 'object' && target in map) {
+      return decryptSecret(map[target]);
+    }
+    if (!map && target === this.getActiveCallModelId()) {
+      return decryptSecret(this.db.settings.secrets.callApiKeyEnc);
+    }
+    return '';
+  }
+
+  getCallEndpointMode(modelId?: CallModelId): EndpointConnectionMode {
+    const target = modelId || this.getActiveCallModelId();
+    return this.getCallConfig(target).endpointMode;
+  }
+
+  getCallApiKey(modelId?: CallModelId): string {
+    const target = modelId || this.getActiveCallModelId();
+    if (this.getCallEndpointMode(target) === 'default') {
+      return this.getOpenAiKey();
+    }
+    return this.getDedicatedCallApiKey(target);
+  }
+
+  getDedicatedCallBaseUrl(modelId?: CallModelId): string {
+    const target = modelId || this.getActiveCallModelId();
+    return this.getCallConfig(target).baseUrl;
+  }
+
+  getCallBaseUrl(modelId?: CallModelId): string {
+    const target = modelId || this.getActiveCallModelId();
+    const mode = this.getCallEndpointMode(target);
+    if (mode === 'default') {
+      return this.getOpenAiBaseUrl();
+    }
+    if (mode === 'provider') {
+      return getCallModelOfficialBaseUrl(target);
+    }
+    return this.getDedicatedCallBaseUrl(target);
   }
 
   getMcpAuthToken(): string {
@@ -1099,16 +1410,21 @@ class WorkspaceStore {
     const dialogModel =
       resolvedSavedModel && availableModels.includes(resolvedSavedModel)
         ? resolvedSavedModel
-        : rawSavedModel || availableModels[0] || 'gpt-6.2-luna';
+        : availableModels[0] || rawSavedModel || 'gpt-6-luna';
 
-    const defaultCheckModel = getDefaultEchoCheckModelId(baseUrl, availableModels);
+    const echoModels = getEchoCheckModels(baseUrl, storedModels);
+    const echoIds = echoModels.map((m) => m.id);
+    const defaultCheckModel = getDefaultEchoCheckModelId(baseUrl, storedModels);
     const rawSavedCheck = isEchoCheckModelId(this.db.settings.openaiCheckModel)
       ? this.db.settings.openaiCheckModel.trim()
       : '';
     const resolvedCheck = rawSavedCheck
-      ? resolveGatewayModelId(rawSavedCheck, availableModels)
+      ? resolveGatewayModelId(rawSavedCheck, echoIds)
       : '';
-    const checkModel = resolvedCheck || defaultCheckModel;
+    const checkModel =
+      resolvedCheck && echoIds.includes(resolvedCheck)
+        ? resolvedCheck
+        : defaultCheckModel;
 
     const reasoningByModel: Record<string, ReasoningEffort> = {};
     if (
@@ -1136,10 +1452,24 @@ class WorkspaceStore {
       : getModelReasoningSpec(dialogModel, baseUrl).defaultEffort;
     const sttProvider: SttProvider =
       this.db.settings.sttProvider === 'openai_whisper' ? 'openai_whisper' : 'nemotron';
+    const sttEndpointMode = this.getSttEndpointMode();
 
-    const callModel: CallModelId = isCallModelId(this.db.settings.callModel)
-      ? this.db.settings.callModel
-      : DEFAULT_CALL_MODEL;
+    const callModel: CallModelId = this.getActiveCallModelId();
+    const buildPublicCallConfig = (mid: CallModelId) => {
+      const cfg = this.getCallConfig(mid);
+      return {
+        endpointMode: cfg.endpointMode,
+        baseUrl: cfg.baseUrl,
+        hasApiKey: Boolean(this.getDedicatedCallApiKey(mid)),
+        verified: cfg.verified,
+        verifyMessage: cfg.verifyMessage,
+      };
+    };
+    const callConfigs = {
+      'gemini-4-live': buildPublicCallConfig('gemini-4-live'),
+      'gpt-live-1.1': buildPublicCallConfig('gpt-live-1.1'),
+    };
+    const activeCallCfg = callConfigs[callModel];
 
     return {
       hasOpenaiKey: Boolean(openai),
@@ -1147,9 +1477,17 @@ class WorkspaceStore {
       openaiModel: dialogModel,
       openaiCheckModel: checkModel,
       callModel,
+      callEndpointMode: activeCallCfg.endpointMode,
+      callBaseUrl: activeCallCfg.baseUrl,
+      hasCallApiKey: activeCallCfg.hasApiKey,
+      callVerified: activeCallCfg.verified,
+      callVerifyMessage: activeCallCfg.verifyMessage,
+      callConfigs,
       reasoningEffort,
       reasoningByModel,
       sttProvider,
+      sttEndpointMode,
+      sttBaseUrl: this.getDedicatedSttBaseUrl(),
       hasSttOpenaiKey: Boolean(dedicatedSttOpenai),
       sttOpenaiVerified: Boolean(this.db.settings.sttOpenaiVerified),
       sttOpenaiVerifyMessage: this.db.settings.sttOpenaiVerifyMessage || '',

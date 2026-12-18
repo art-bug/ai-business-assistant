@@ -17,10 +17,10 @@ A local and self-hosted AI assistant workspace combining task management, calend
   - **Documents** — document editor, file uploads (PDF, DOCX, TXT, MD, CSV), public Google Docs / Sheets / Slides link import, and vector search across the RAG knowledge base (`text-embedding-3-large` by default for OpenAI, plus provider-matched embedding fallbacks).
   - **Meetings** — drag-and-drop audio/video/transcript upload with server-side transcription, RAG indexing, summary & key decisions extraction, and automated task proposals.
   - **Telegram** — automatic discovery of bot groups and chats, message feed, AI-agent actions and direct bot replies, RAG indexing of group threads, AI action-item extraction with interactive **Create in Todoist** / **Dismiss** buttons inside Telegram, and direct bot commands (e.g., *"Create a task to prepare the report by Friday"*).
-  - **Live Voice Call** — real-time bidirectional voice call button in the top bar powered by **Gemini 4 Live** (default) or **GPT Live**.
+  - **Live Voice Call** — real-time bidirectional voice call button in the top bar powered by **Gemini 4 Live** (`gemini-4-live`, default) or **GPT Live 1.1** (`gpt-live-1.1`), with a 3-mode connection selector (general API defaults by default, model developer, or custom Base URL).
 - **Server-Side Speech-to-Text (STT)**
   - Uses local **NVIDIA Nemotron 3.5 ASR (0.6B INT8)** via ONNX by default, downloadable directly from **Settings**.
-  - Optional cloud fallback via **OpenAI Whisper**.
+  - Optional cloud engine via **OpenAI GPT-Transcribe** (`gpt-transcribe` / `gpt-live-transcribe`), with the same 3-mode connection selector (general API defaults by default, model developer, or custom Base URL).
 - **Built-In Test Samples**
   - Ready-to-use sample documents and meeting audio recordings live in `test-samples/` and can be downloaded or imported directly from **Documents** and **Meetings**.
 - **Admin Logs**
@@ -82,10 +82,10 @@ NODE_ENV=production npm start
 
 ## 5. Connecting Integrations in Settings
 
-After opening `http://localhost:3000`, click **Settings** at the bottom of the left sidebar:
+After opening `http://localhost:3000`, click **Settings** near the bottom of the left sidebar (every settings block can be collapsed independently):
 
 1. **OpenAI / Gateway & MCP**
-   - Enter your OpenAI (or compatible gateway) API token, optionally select a lightweight model for token verification (`OpenAI Luna` by default), and expand **Base URL** (provider preset or custom URL) and the nested **MCP server** section (URL + optional Bearer token).
+   - Enter your OpenAI (or compatible gateway) API token, optionally select a lightweight model for token verification (`OpenAI 6.3 Luna` by default), and expand **Base URL** (provider preset or custom URL) and the nested **MCP server** section (URL + optional Bearer token).
    - Click **Save** and **Verify**.
 
 2. **Todoist**
@@ -97,14 +97,12 @@ After opening `http://localhost:3000`, click **Settings** at the bottom of the l
    - As updates arrive, groups automatically appear under **Tools → Telegram** and their messages are indexed into RAG.
 
 4. **Google Calendar**
-   - In [Google Cloud Console — Credentials](https://console.cloud.google.com/apis/credentials), add the local callback to **Authorized redirect URIs**:
-     ```text
-     http://localhost:3000/auth/google/callback
-     ```
-   - Enter `Client ID`, `Client Secret`, and `Google Redirect URI` (`http://localhost:3000/auth/google/callback`), then click **Save** and **Verify** to complete OAuth authorization.
+   - Copy the **Callback URL for Google Cloud Console** shown right inside the **Google Calendar** block (`http://localhost:3000/auth/google/callback`) and add it under **Authorized redirect URIs** in [Google Cloud Console — Credentials](https://console.cloud.google.com/apis/credentials).
+   - Enter `Client ID` and `Client Secret`, then click **Save** and **Verify** to complete OAuth authorization.
 
-5. **Server Speech-to-Text (STT)**
-   - In the right column of Settings, select **NVIDIA Nemotron** (click **Download Nemotron** to fetch weights to the server if needed) or **OpenAI Whisper** (using either the primary OpenAI token or a dedicated key).
+5. **Server Speech-to-Text (STT) & Call Models**
+   - In the right column of Settings, select **NVIDIA Nemotron** (local ONNX — click **Download Nemotron** to fetch weights to the server) or **OpenAI GPT-Transcribe**. For cloud STT, choose the connection mode (defaults to general API settings with Base URL locked and token field hidden, or pick the model developer / custom Base URL), then click **Save** / **Verify**.
+   - Select your preferred real-time **Call model** (**Gemini 4 Live** or **GPT Live 1.1**) and choose its connection mode (default general API settings, model developer, or custom Base URL) with **Save** and **Verify**.
 
 ## 6. Local Storage & Resetting State
 

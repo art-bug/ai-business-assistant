@@ -404,6 +404,7 @@ export function CenterChatPane({
 
   const lastMessageContentLen = messages[messages.length - 1]?.content?.length || 0;
   useEffect(() => {
+    if (messages.length === 0 && !sending) return;
     bottomRef.current?.scrollIntoView({
       behavior: streamingMessageId ? 'auto' : 'smooth',
     });
@@ -666,9 +667,15 @@ export function CenterChatPane({
       </div>
 
       {/* Messages Feed */}
-      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3 min-h-0">
-        {messages.length === 0 && (
-          <div className="h-full flex items-center justify-center text-center px-3">
+      <div
+        className={`flex-1 min-h-0 px-3 py-3 ${
+          messages.length === 0 && !sending
+            ? 'flex flex-col overflow-hidden'
+            : 'overflow-y-auto space-y-3'
+        }`}
+      >
+        {messages.length === 0 && !sending && (
+          <div className="flex-1 min-h-0 flex items-center justify-center text-center px-3">
             <p className="text-xs text-slate-400 dark:text-slate-500 leading-relaxed">
               {language === 'ru'
                 ? 'Задайте вопрос текстом или голосом. Ассистент имеет доступ ко всем инструментам и базе знаний.'
@@ -892,7 +899,7 @@ export function CenterChatPane({
             </span>
           </div>
         )}
-        <div ref={bottomRef} />
+        {(messages.length > 0 || sending) && <div ref={bottomRef} />}
       </div>
 
       {/* Composer with Codex-style Model & Reasoning Selectors, Mic, Send */}

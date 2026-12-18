@@ -3,6 +3,7 @@ import type {
   CallModelId,
   DialogModelId,
   EchoCheckModelId,
+  EndpointConnectionMode,
   Language,
   ModelProviderId,
   ReasoningEffort,
@@ -10,6 +11,8 @@ import type {
 } from './types';
 
 export const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
+export const DEFAULT_GOOGLE_LIVE_BASE_URL =
+  'https://generativelanguage.googleapis.com';
 export const DEFAULT_GOOGLE_BASE_URL =
   'https://generativelanguage.googleapis.com/v1beta/openai';
 export const DEFAULT_ANTHROPIC_BASE_URL = 'https://api.anthropic.com/v1';
@@ -93,6 +96,24 @@ export function detectApiProvider(baseUrl?: string): ApiProviderId {
   return matched ? matched.id : 'custom';
 }
 
+export function isEndpointConnectionMode(val: unknown): val is EndpointConnectionMode {
+  return val === 'default' || val === 'provider' || val === 'custom';
+}
+
+export function getCallModelOfficialBaseUrl(model: CallModelId): string {
+  return model === 'gemini-4-live'
+    ? DEFAULT_GOOGLE_LIVE_BASE_URL
+    : DEFAULT_OPENAI_BASE_URL;
+}
+
+export function getCallModelProviderLabel(model: CallModelId): 'Google' | 'OpenAI' {
+  return model === 'gemini-4-live' ? 'Google' : 'OpenAI';
+}
+
+export function getSttProviderOfficialBaseUrl(provider: SttProvider): string {
+  return provider === 'openai_whisper' ? DEFAULT_OPENAI_BASE_URL : '';
+}
+
 export interface DialogModelMeta {
   id: DialogModelId;
   provider: ModelProviderId;
@@ -104,61 +125,52 @@ export interface DialogModelMeta {
 }
 
 export const DIALOG_MODELS: DialogModelMeta[] = [
-  // OpenAI fresh default set (newest version first, light -> balanced; heaviest excluded)
-  {
-    id: 'gpt-6.2-luna',
-    provider: 'openai',
-    providerLabel: 'OpenAI',
-    labelRu: 'GPT-6.2 Luna',
-    labelEn: 'GPT-6.2 Luna',
-    tierRu: 'Быстрая · повседневные задачи',
-    tierEn: 'Fast · daily tasks',
-  },
-  {
-    id: 'gpt-6.2-terra',
-    provider: 'openai',
-    providerLabel: 'OpenAI',
-    labelRu: 'GPT-6.2 Terra',
-    labelEn: 'GPT-6.2 Terra',
-    tierRu: 'Универсальная · высокая точность',
-    tierEn: 'All-round · high accuracy',
-  },
+  // OpenAI real official models
   {
     id: 'gpt-6-luna',
     provider: 'openai',
     providerLabel: 'OpenAI',
     labelRu: 'GPT-6 Luna',
     labelEn: 'GPT-6 Luna',
-    tierRu: 'Быстрая · базовые задачи',
-    tierEn: 'Fast · everyday tasks',
+    tierRu: 'Быстрая · повседневные задачи',
+    tierEn: 'Fast · high-volume & daily tasks',
   },
   {
-    id: 'gpt-6-terra',
+    id: 'gpt-6.1-terra',
     provider: 'openai',
     providerLabel: 'OpenAI',
-    labelRu: 'GPT-6 Terra',
-    labelEn: 'GPT-6 Terra',
-    tierRu: 'Сбалансированная',
-    tierEn: 'Balanced',
+    labelRu: 'GPT-6.1 Terra',
+    labelEn: 'GPT-6.1 Terra',
+    tierRu: 'Универсальная · высокая точность',
+    tierEn: 'All-round · reasoning & vision',
   },
-  // Google fresh default set (newest version first, light -> balanced)
   {
-    id: 'gemini-4-argon',
-    provider: 'google',
-    providerLabel: 'Google',
-    labelRu: 'Gemini 4 Argon',
-    labelEn: 'Gemini 4 Argon',
-    tierRu: 'Быстрая · точный анализ',
-    tierEn: 'Fast · crisp reasoning',
+    id: 'gpt-6.2-sol',
+    provider: 'openai',
+    providerLabel: 'OpenAI',
+    labelRu: 'GPT-6.2 Sol',
+    labelEn: 'GPT-6.2 Sol',
+    tierRu: 'Новейшая универсальная · сложные задачи',
+    tierEn: 'Latest balanced · complex tasks',
   },
+  // Google Gemini 4 real official models
   {
     id: 'gemini-4-hydrogen',
     provider: 'google',
     providerLabel: 'Google',
     labelRu: 'Gemini 4 Hydrogen',
     labelEn: 'Gemini 4 Hydrogen',
-    tierRu: 'Универсальная · высокая точность',
-    tierEn: 'All-round · high accuracy',
+    tierRu: 'Быстрая · повседневные задачи',
+    tierEn: 'Fast · everyday tasks',
+  },
+  {
+    id: 'gemini-4-argon',
+    provider: 'google',
+    providerLabel: 'Google',
+    labelRu: 'Gemini 4 Argon',
+    labelEn: 'Gemini 4 Argon',
+    tierRu: 'Эффективная · точный анализ',
+    tierEn: 'Efficient · crisp reasoning',
   },
   {
     id: 'gemini-4-neon',
@@ -166,112 +178,112 @@ export const DIALOG_MODELS: DialogModelMeta[] = [
     providerLabel: 'Google',
     labelRu: 'Gemini 4 Neon',
     labelEn: 'Gemini 4 Neon',
-    tierRu: 'Продвинутая · сложные задачи',
-    tierEn: 'Advanced · complex tasks',
+    tierRu: 'Продвинутая · код и глубокий анализ',
+    tierEn: 'Advanced · coding & deep analysis',
   },
+  // Anthropic Claude 5.5 real official models
   {
-    id: 'gemini-3.5-flash',
-    provider: 'google',
-    providerLabel: 'Google',
-    labelRu: 'Gemini 3.5 Flash',
-    labelEn: 'Gemini 3.5 Flash',
-    tierRu: 'Быстрая · повседневные задачи',
-    tierEn: 'Fast · daily tasks',
-  },
-  // Anthropic fresh default set
-  {
-    id: 'claude-4.5-haiku',
+    id: 'claude-haiku-5-5',
     provider: 'anthropic',
     providerLabel: 'Anthropic',
-    labelRu: 'Claude 4.5 Haiku',
-    labelEn: 'Claude 4.5 Haiku',
+    labelRu: 'Claude 5.5 Haiku',
+    labelEn: 'Claude 5.5 Haiku',
     tierRu: 'Быстрая · повседневные задачи',
     tierEn: 'Fast · daily tasks',
   },
   {
-    id: 'claude-4.5-sonnet',
+    id: 'claude-sonnet-5-5',
     provider: 'anthropic',
     providerLabel: 'Anthropic',
-    labelRu: 'Claude 4.5 Sonnet',
-    labelEn: 'Claude 4.5 Sonnet',
+    labelRu: 'Claude 5.5 Sonnet',
+    labelEn: 'Claude 5.5 Sonnet',
     tierRu: 'Универсальная · высокая точность',
     tierEn: 'All-round · high accuracy',
   },
-  // DeepSeek fresh default set
+  // DeepSeek real official models
   {
-    id: 'deepseek-chat',
+    id: 'deepseek-flash',
     provider: 'deepseek',
     providerLabel: 'DeepSeek',
-    labelRu: 'DeepSeek Chat',
-    labelEn: 'DeepSeek Chat',
-    tierRu: 'Быстрая · универсальная',
-    tierEn: 'Fast · all-round',
+    labelRu: 'DeepSeek Flash',
+    labelEn: 'DeepSeek Flash',
+    tierRu: 'Быстрая · DeepSeek V4.1 Flash',
+    tierEn: 'Fast · DeepSeek V4.1 Flash',
   },
   {
-    id: 'deepseek-reasoner',
+    id: 'deepseek-v4-pro',
     provider: 'deepseek',
     providerLabel: 'DeepSeek',
-    labelRu: 'DeepSeek Reasoner',
-    labelEn: 'DeepSeek Reasoner',
-    tierRu: 'Углублённые рассуждения',
-    tierEn: 'Deep reasoning',
+    labelRu: 'DeepSeek V4 Pro',
+    labelEn: 'DeepSeek V4 Pro',
+    tierRu: 'Продвинутая · рассуждения и код',
+    tierEn: 'Flagship · deep reasoning & coding',
   },
-  // xAI fresh default set
+  // xAI Grok real official API IDs
   {
-    id: 'grok-4-mini',
+    id: 'grok-4-3',
     provider: 'xai',
     providerLabel: 'xAI',
-    labelRu: 'Grok 4 Mini',
-    labelEn: 'Grok 4 Mini',
-    tierRu: 'Быстрая · повседневные задачи',
-    tierEn: 'Fast · daily tasks',
+    labelRu: 'Grok 4.3',
+    labelEn: 'Grok 4.3',
+    tierRu: 'Быстрая · контекст 1M токенов',
+    tierEn: 'Fast · 1M context workhorse',
   },
   {
-    id: 'grok-4',
+    id: 'grok-4-7',
     provider: 'xai',
     providerLabel: 'xAI',
-    labelRu: 'Grok 4',
-    labelEn: 'Grok 4',
+    labelRu: 'Grok 4.7',
+    labelEn: 'Grok 4.7',
     tierRu: 'Универсальная · сложный анализ',
     tierEn: 'All-round · complex work',
   },
-  // Qwen fresh default set
+  // Qwen4 real official API IDs
   {
-    id: 'qwen3-8b',
+    id: 'qwen4-35b-a3b',
     provider: 'qwen',
     providerLabel: 'Qwen',
-    labelRu: 'Qwen3 8B',
-    labelEn: 'Qwen3 8B',
-    tierRu: 'Быстрая · компактная',
-    tierEn: 'Fast · compact',
+    labelRu: 'Qwen4 35B A3B',
+    labelEn: 'Qwen4 35B A3B',
+    tierRu: 'Быстрая · новейшая MoE',
+    tierEn: 'Fast · latest MoE',
   },
   {
-    id: 'qwen3-32b',
+    id: 'qwen4-max',
     provider: 'qwen',
     providerLabel: 'Qwen',
-    labelRu: 'Qwen3 32B',
-    labelEn: 'Qwen3 32B',
+    labelRu: 'Qwen4 Max',
+    labelEn: 'Qwen4 Max',
     tierRu: 'Универсальная · высокая точность',
     tierEn: 'All-round · high accuracy',
   },
-  // Mistral fresh default set
+  // Mistral real official API IDs
   {
-    id: 'mistral-small-3.2',
+    id: 'mistral-5-nano',
     provider: 'mistral',
     providerLabel: 'Mistral',
-    labelRu: 'Mistral Small 3.2',
-    labelEn: 'Mistral Small 3.2',
+    labelRu: 'Mistral 5 Nano',
+    labelEn: 'Mistral 5 Nano',
     tierRu: 'Быстрая · повседневные задачи',
     tierEn: 'Fast · daily tasks',
   },
   {
-    id: 'mistral-medium-3.1',
+    id: 'mistral-5-flash',
     provider: 'mistral',
     providerLabel: 'Mistral',
-    labelRu: 'Mistral Medium 3.1',
-    labelEn: 'Mistral Medium 3.1',
+    labelRu: 'Mistral 5 Flash',
+    labelEn: 'Mistral 5 Flash',
     tierRu: 'Универсальная · высокая точность',
     tierEn: 'All-round · high accuracy',
+  },
+  {
+    id: 'mistral-small-4',
+    provider: 'mistral',
+    providerLabel: 'Mistral',
+    labelRu: 'Mistral Small 4',
+    labelEn: 'Mistral Small 4',
+    tierRu: 'Компактная · высокая эффективность',
+    tierEn: 'Compact · high efficiency',
   },
 ];
 
@@ -361,10 +373,10 @@ export const STT_PROVIDERS: Array<{
   },
   {
     id: 'openai_whisper',
-    labelRu: 'OpenAI Whisper',
-    labelEn: 'OpenAI Whisper',
-    descRu: 'Распознавание через официальный OpenAI Whisper',
-    descEn: 'Speech recognition via OpenAI Whisper',
+    labelRu: 'OpenAI GPT-Transcribe (Whisper)',
+    labelEn: 'OpenAI GPT-Transcribe (Whisper)',
+    descRu: 'Облачное распознавание речи (gpt-transcribe / gpt-live-transcribe)',
+    descEn: 'Cloud speech recognition (gpt-transcribe / gpt-live-transcribe)',
   },
 ];
 
@@ -385,16 +397,31 @@ export const CALL_MODELS: Array<{
     descEn: 'Default · real-time voice dialogue',
   },
   {
-    id: 'gpt-live',
-    labelRu: 'GPT Live',
-    labelEn: 'GPT Live',
-    descRu: 'Голосовой диалог OpenAI в реальном времени',
-    descEn: 'OpenAI real-time voice dialogue',
+    id: 'gpt-live-1.1',
+    labelRu: 'GPT Live 1.1',
+    labelEn: 'GPT Live 1.1',
+    descRu: 'Новейший голосовой диалог OpenAI (gpt-live-1.1)',
+    descEn: 'Latest OpenAI real-time voice dialogue (gpt-live-1.1)',
   },
 ];
 
 export function isCallModelId(val: unknown): val is CallModelId {
-  return val === 'gemini-4-live' || val === 'gpt-live';
+  return val === 'gemini-4-live' || val === 'gpt-live-1.1';
+}
+
+export function normalizeCallModelId(val: unknown): CallModelId | null {
+  if (val === 'gemini-4-live') return 'gemini-4-live';
+  if (
+    val === 'gpt-live-1.1' ||
+    val === 'gpt-live-1' ||
+    val === 'gpt-live' ||
+    val === 'gpt-realtime-1.5' ||
+    val === 'gpt-realtime-2' ||
+    val === 'gpt-realtime-2.1'
+  ) {
+    return 'gpt-live-1.1';
+  }
+  return null;
 }
 
 const NON_CHAT_PROVIDER_PATTERN =
@@ -404,10 +431,10 @@ const NON_CHAT_MODEL_PATTERN =
   /(embedding|embed-|rerank|whisper|transcribe|\btts\b|speech|dall-e|moderation|realtime|gpt-live|sora|audio|video|flux|seedream|seedance|seed3d|\bveo-|\blyria|\bchirp|nano-banana|grok-stt|imagine-video|happywan|happyhorse|\bwan-\d|safeguard|orpheus|upscale|-edit$|nemotron|voyage-|mai-voice|trellis-|-asr-|parakeet-|-stt\b|kokoro-|\bcsm-|hunyuan-3d|hy-world|-guard-|-decisions\b|-decision-|-decider-|(?:^|[-_/.:])(astra|fable|deep-research|multi-agent)(?:$|[-_/.:]))/i;
 
 const HEAVY_CHAT_MODEL_PATTERN =
-  /(?:^|[-_/.:])(astra|fable|sol|carbon|opus|ultra|heavy|max|large|pro|deep-research|multi-agent)(?:$|[-_/.:])/i;
+  /(?:^|[-_/.:])(astra|fable|carbon|opus|ultra|heavy|max|large|pro|deep-research|multi-agent)(?:$|[-_/.:])/i;
 
 const LIGHTWEIGHT_MODEL_PATTERN =
-  /(?:^|[-_/.])(luna|nano|mini|lite|flash|haiku|micro|small|argon)(?:$|[-_/.])/i;
+  /(?:^|[-_/.])(luna|nano|mini|lite|flash|haiku|micro|small|argon|hydrogen|a3b|4-3|4\.3)(?:$|[-_/.])/i;
 
 const EXCLUDE_ECHO_PATTERN =
   /(?:^|[-_/.])(pro|max|heavy|extended|codex|decisions|decision|vision|customtools|preview|multi-agent|omni|4o|\d{4})(?:$|[-_/.])/i;
@@ -667,23 +694,41 @@ export function buildDialogModelMeta(
 }
 
 /**
- * Returns ALL chat-capable dialog models for the active provider or gateway
- * without restricting to a hardcoded whitelist.
+ * Returns real chat-capable dialog models strictly for the active provider
+ * (or gateway-discovered models when a multi-provider gateway / custom URL is active).
  */
 export function getAvailableDialogModels(
   baseUrl?: string,
   gatewayRawModels?: string[],
 ): DialogModelMeta[] {
+  const apiProvider = detectApiProvider(baseUrl);
+  const preset = API_PROVIDER_PRESETS.find((p) => p.id === apiProvider);
+  const isMultiProviderGateway = apiProvider === 'custom' || Boolean(preset?.isGateway);
+
   const cleanedRaw = Array.isArray(gatewayRawModels)
     ? Array.from(new Set(gatewayRawModels.map((m) => m.trim()).filter(isChatCapableModelId)))
     : [];
 
   if (cleanedRaw.length > 0) {
-    const list = cleanedRaw.map((id) => buildDialogModelMeta(id, baseUrl));
-    return sortDialogModels(filterFreshModels(list));
+    const mapped = cleanedRaw.map((id) => buildDialogModelMeta(id, baseUrl));
+    if (!isMultiProviderGateway) {
+      const providerFiltered = mapped.filter((m) => m.provider === apiProvider);
+      if (providerFiltered.length > 0) {
+        return sortDialogModels(filterFreshModels(providerFiltered, false));
+      }
+      // Cached raw models belonged to another provider; return active provider's real lineup
+      const fallbackProviderModels = DIALOG_MODELS.filter((m) => m.provider === apiProvider);
+      return sortDialogModels(filterFreshModels(fallbackProviderModels, false));
+    }
+    return sortDialogModels(filterFreshModels(mapped, true));
   }
 
-  return sortDialogModels(filterFreshModels(DIALOG_MODELS));
+  if (!isMultiProviderGateway) {
+    const providerModels = DIALOG_MODELS.filter((m) => m.provider === apiProvider);
+    return sortDialogModels(filterFreshModels(providerModels, false));
+  }
+
+  return sortDialogModels(filterFreshModels(DIALOG_MODELS, true));
 }
 
 interface ModelRecencyKey {
@@ -807,11 +852,12 @@ function extractModelRecencyKey(meta: DialogModelMeta): ModelRecencyKey {
   // 5. Tier tiebreaker within the exact same version (lightweight -> heavyweight ascending)
   let tierRank = 50;
   if (/(?:^|[-_])(nano|micro|mini|lite|small|edge)(?:$|[-_])/.test(withoutTag)) tierRank = 20;
-  else if (/(?:^|[-_])(flash|luna|argon|haiku|turbo|fast|air)(?:$|[-_])/.test(withoutTag)) tierRank = 35;
+  else if (/(?:^|[-_])(flash|luna|hydrogen|haiku|turbo|fast|air)(?:$|[-_])/.test(withoutTag)) tierRank = 35;
+  else if (/(?:^|[-_])(argon)(?:$|[-_])/.test(withoutTag)) tierRank = 42;
   else if (/(?:^|[-_])(fable|medium|scout|coder)(?:$|[-_])/.test(withoutTag)) tierRank = 55;
-  else if (/(?:^|[-_])(terra|hydrogen|plus|codex|reasoning|deep-research)(?:$|[-_])/.test(withoutTag)) tierRank = 65;
+  else if (/(?:^|[-_])(terra|plus|codex|reasoning|deep-research)(?:$|[-_])/.test(withoutTag)) tierRank = 65;
   else if (/(?:^|[-_])(neon|sonnet|large|super|maverick)(?:$|[-_])/.test(withoutTag)) tierRank = 75;
-  else if (/(?:^|[-_])(sol)(?:$|[-_])/.test(withoutTag)) tierRank = 85;
+  else if (/(?:^|[-_])(sol)(?:$|[-_])/.test(withoutTag)) tierRank = 78;
   else if (/(?:^|[-_])(ultra|max|carbon|opus|prime)(?:$|[-_])/.test(withoutTag)) tierRank = 90;
   else if (/(?:^|[-_])pro(?:$|[-_])/.test(withoutTag)) tierRank = 70;
 
@@ -837,10 +883,13 @@ function extractModelRecencyKey(meta: DialogModelMeta): ModelRecencyKey {
 /**
  * Keeps only relatively fresh models per provider group:
  * - Drops explicitly old dated releases (prior to Q4 2025)
- * - Within each provider, keeps the newest generation window (within 0.5 version of the provider's latest)
+ * - Within each provider, keeps the newest generation window (within 0.55 version of the provider's latest)
  * - Keeps fresh date-only releases (>= Dec 2025) alongside versioned releases
  */
-function filterFreshModels(models: DialogModelMeta[]): DialogModelMeta[] {
+function filterFreshModels(
+  models: DialogModelMeta[],
+  isMultiProviderGateway = true,
+): DialogModelMeta[] {
   if (models.length === 0) return [];
   const keys = new Map<string, ModelRecencyKey>();
   const maxVersionByProvider = new Map<string, number>();
@@ -888,13 +937,16 @@ function filterFreshModels(models: DialogModelMeta[]): DialogModelMeta[] {
       return true;
     });
 
-    const withoutHeavy = freshOnly.filter((m) => !HEAVY_CHAT_MODEL_PATTERN.test(m.id));
+    // For multi-provider gateways or large catalogs (> 3 models), hide ultra-heavy variants by default
+    const shouldDropHeavy = isMultiProviderGateway || freshOnly.length > 3;
+    const withoutHeavy = shouldDropHeavy
+      ? freshOnly.filter((m) => !HEAVY_CHAT_MODEL_PATTERN.test(m.id))
+      : freshOnly;
     if (withoutHeavy.length > 0) {
       result.push(...withoutHeavy);
     } else if (freshOnly.length > 0) {
       result.push(...freshOnly);
     } else if (group.length > 0) {
-      // Fallback: if all models in a small provider had old dates, keep the single newest non-heavy one
       const nonHeavyGroup = group.filter((m) => !HEAVY_CHAT_MODEL_PATTERN.test(m.id));
       const newest = sortDialogModels(nonHeavyGroup.length > 0 ? nonHeavyGroup : group)[0];
       if (newest) result.push(newest);
@@ -950,8 +1002,8 @@ function sortDialogModels(models: DialogModelMeta[]): DialogModelMeta[] {
 }
 
 /**
- * Returns ONLY the selected provider's lightweight fresh models for token echo verification
- * (or lightweight fresh gateway models when a multi-provider gateway / custom URL is selected).
+ * Returns ONLY the selected provider's real lightweight models for token echo verification
+ * (or discovered lightweight gateway models when a multi-provider gateway / custom URL is selected).
  */
 export function getEchoCheckModels(
   baseUrl?: string,
@@ -966,42 +1018,30 @@ export function getEchoCheckModels(
     : [];
   const freshRawMetas = filterFreshModels(
     cleanedRaw.map((id) => buildDialogModelMeta(id, baseUrl)),
+    isMultiProviderGateway,
   );
 
-  // Direct single-provider endpoints: strictly return ONLY models belonging to that provider
+  // Direct single-provider endpoints: strictly return ONLY real models belonging to that provider
   if (!isMultiProviderGateway) {
+    const providerDiscovered = freshRawMetas.filter((m) => m.provider === apiProvider);
+    if (providerDiscovered.length > 0) {
+      const discoveredLight = providerDiscovered.filter(
+        (m) =>
+          LIGHTWEIGHT_MODEL_PATTERN.test(m.id) &&
+          !EXCLUDE_ECHO_PATTERN.test(m.id) &&
+          !HEAVY_CHAT_MODEL_PATTERN.test(m.id),
+      );
+      if (discoveredLight.length > 0) {
+        return sortDialogModels(discoveredLight);
+      }
+      return sortDialogModels(providerDiscovered).slice(0, 6);
+    }
+
     const providerDefaults = DIALOG_MODELS.filter((m) => m.provider === apiProvider);
     const lightDefaults = providerDefaults.filter((m) =>
       LIGHTWEIGHT_MODEL_PATTERN.test(m.id),
     );
     const baseDefaults = lightDefaults.length > 0 ? lightDefaults : providerDefaults.slice(0, 2);
-
-    const providerDiscovered = freshRawMetas.filter((m) => m.provider === apiProvider);
-    const discoveredLight = providerDiscovered.filter(
-      (m) =>
-        LIGHTWEIGHT_MODEL_PATTERN.test(m.id) &&
-        !EXCLUDE_ECHO_PATTERN.test(m.id) &&
-        !HEAVY_CHAT_MODEL_PATTERN.test(m.id),
-    );
-
-    if (discoveredLight.length > 0) {
-      const merged = new Map<string, DialogModelMeta>();
-      for (const m of discoveredLight) {
-        merged.set(m.id.toLowerCase(), m);
-      }
-      for (const def of baseDefaults) {
-        const hasCanonical = discoveredLight.some(
-          (m) => (matchDefaultModelId(m.id) || m.id).toLowerCase() === def.id.toLowerCase(),
-        );
-        if (!hasCanonical) merged.set(def.id.toLowerCase(), def);
-      }
-      return sortDialogModels(Array.from(merged.values()));
-    }
-
-    if (providerDiscovered.length > 0 && baseDefaults.length === 0) {
-      return sortDialogModels(providerDiscovered).slice(0, 6);
-    }
-
     return sortDialogModels(baseDefaults);
   }
 
@@ -1034,41 +1074,48 @@ export function getEchoCheckModels(
   return sortDialogModels(
     DIALOG_MODELS.filter(
       (m) =>
-        m.id === 'gpt-6.2-luna' ||
         m.id === 'gpt-6-luna' ||
+        m.id === 'gemini-4-hydrogen' ||
         m.id === 'gemini-4-argon' ||
-        m.id === 'gemini-3.5-flash' ||
-        m.id === 'claude-4.5-haiku' ||
-        m.id === 'deepseek-chat' ||
-        m.id === 'grok-4-mini' ||
-        m.id === 'qwen3-8b' ||
-        m.id === 'mistral-small-3.2',
+        m.id === 'claude-haiku-5-5' ||
+        m.id === 'deepseek-flash' ||
+        m.id === 'grok-4-3' ||
+        m.id === 'qwen4-35b-a3b' ||
+        m.id === 'mistral-5-nano',
     ),
   );
 }
 
 /**
- * Returns the default model for token echo check — prefers OpenAI Luna by default,
- * or the matching provider's lightest fresh model when a specific non-OpenAI direct provider is selected.
+ * Returns the default lightweight echo-check model strictly belonging to the active provider.
  */
 export function getDefaultEchoCheckModelId(
   baseUrl?: string,
   availableModelIds?: string[],
 ): EchoCheckModelId {
+  const apiProvider = detectApiProvider(baseUrl);
   const options = getEchoCheckModels(baseUrl, availableModelIds);
-  const exactOpenAiLuna = options.find(
-    (m) =>
-      m.provider === 'openai' &&
-      /(?:^|\/)gpt-6(?:\.\d+)?-luna$/i.test(m.id),
+
+  if (apiProvider === 'openai' || apiProvider === 'openrouter' || apiProvider === 'routerai' || apiProvider === 'custom') {
+    const exactOpenAiLuna = options.find(
+      (m) =>
+        m.provider === 'openai' &&
+        /(?:^|\/)gpt-6(?:\.\d+)?-luna$/i.test(m.id),
+    );
+    if (exactOpenAiLuna) return exactOpenAiLuna.id;
+    const anyOpenAiLuna = options.find(
+      (m) =>
+        m.provider === 'openai' &&
+        /(?:^|[-_/.])luna(?:$|[-_/.])/i.test(m.id),
+    );
+    if (anyOpenAiLuna) return anyOpenAiLuna.id;
+  }
+
+  return (
+    options[0]?.id ||
+    DIALOG_MODELS.find((m) => m.provider === apiProvider)?.id ||
+    'gpt-6-luna'
   );
-  if (exactOpenAiLuna) return exactOpenAiLuna.id;
-  const anyOpenAiLuna = options.find(
-    (m) =>
-      m.provider === 'openai' &&
-      /(?:^|[-_/.])luna(?:$|[-_/.])/i.test(m.id),
-  );
-  if (anyOpenAiLuna) return anyOpenAiLuna.id;
-  return options[0]?.id || 'gpt-6.2-luna';
 }
 
 /**
@@ -1329,7 +1376,7 @@ export function getModelReasoningSpec(
   }
 
   if (provider === 'qwen') {
-    const supportsThinking = /(qwen3|qwq|thinking|qwen-3|qwen3\.)/.test(bare);
+    const supportsThinking = /(qwen4|qwen3|qwq|thinking|qwen-3|qwen3\.)/.test(bare);
     if (!supportsThinking) {
       return {
         provider: 'qwen',

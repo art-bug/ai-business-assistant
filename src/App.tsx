@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminLogsView } from './components/AdminLogsView';
 import { CenterChatPane } from './components/CenterChatPane';
 import { HeaderBar } from './components/HeaderBar';
-import { LeftSidebar } from './components/LeftSidebar';
+import { ICON_RAIL_WIDTH_PX, LeftSidebar } from './components/LeftSidebar';
 import { SettingsView } from './components/SettingsView';
 import { CalendarWorkspace } from './components/workspaces/CalendarWorkspace';
 import { DocumentsWorkspace } from './components/workspaces/DocumentsWorkspace';
@@ -116,11 +116,19 @@ export default function App() {
   const [centerWidthPct, setCenterWidthPct] = useState(20);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [centerCollapsed, setCenterCollapsed] = useState(false);
+  const [isActivelyWorking, setIsActivelyWorking] = useState(false);
+  const [leftHovered, setLeftHovered] = useState(false);
+  const [leftHoldOpen, setLeftHoldOpen] = useState(false);
+  const [containerWidthPx, setContainerWidthPx] = useState(0);
   const [isResizing, setIsResizing] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const draggingDivider = useRef<'left' | 'center' | null>(null);
   const lastGeneralChatIdRef = useRef<string>('');
   const lastToolChatIdRef = useRef<string>('tool-tasks');
+
+  const markActivelyWorking = useCallback(() => {
+    setIsActivelyWorking(true);
+  }, []);
 
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<SettingsStatus | null>(null);
@@ -269,6 +277,22 @@ export default function App() {
     }
   }, []);
 
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      setContainerWidthPx(el.clientWidth);
+    };
+    updateWidth();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', updateWidth);
+      return () => window.removeEventListener('resize', updateWidth);
+    }
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loading]);
+
   // Column Resizing Handlers
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
@@ -281,7 +305,14 @@ export default function App() {
         const clamped = Math.max(12, Math.min(30, xPct));
         setLeftWidthPct(Number(clamped.toFixed(2)));
       } else if (draggingDivider.current === 'center') {
-        const effectiveLeftPct = leftCollapsed ? 0 : leftWidthPct;
+        const railMode = isActivelyWorking && !leftCollapsed;
+        const effectiveLeftPct = leftCollapsed
+          ? 0
+          : railMode
+            ? rect.width > 0
+              ? (ICON_RAIL_WIDTH_PX / rect.width) * 100
+              : 4
+            : leftWidthPct;
         const nextCenter = xPct - effectiveLeftPct;
         const clamped = Math.max(15, Math.min(42, nextCenter));
         setCenterWidthPct(Number(clamped.toFixed(2)));
@@ -305,10 +336,18 @@ export default function App() {
       window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('blur', onPointerUp);
     };
-  }, [leftWidthPct, leftCollapsed]);
+  }, [leftWidthPct, leftCollapsed, isActivelyWorking]);
+
+  const railActive = isActivelyWorking && !leftCollapsed;
+  const overlayOpen = railActive && (leftHovered || leftHoldOpen);
+
+  const leftExpandedWidthPx =
+    containerWidthPx > 0
+      ? Math.max(210, Math.round((containerWidthPx * leftWidthPct) / 100))
+      : null;
 
   const startDrag = (which: 'left' | 'center') => {
-    if (which === 'left' && leftCollapsed) return;
+    if (which === 'left' && (leftCollapsed || railActive)) return;
     if (which === 'center' && centerCollapsed) return;
     draggingDivider.current = which;
     setIsResizing(true);
@@ -316,7 +355,13 @@ export default function App() {
     document.body.style.userSelect = 'none';
   };
 
+  const handleViewModeChange = (mode: ActiveViewMode) => {
+    markActivelyWorking();
+    setViewMode(mode);
+  };
+
   const handleLeftTabChange = (tab: LeftTab) => {
+    markActivelyWorking();
     setLeftTab(tab);
     setViewMode('workspace');
     if (tab === 'chats') {
@@ -344,6 +389,7 @@ export default function App() {
   };
 
   const handleSelectChat = (chatId: string) => {
+    markActivelyWorking();
     lastGeneralChatIdRef.current = chatId;
     setActiveChatId(chatId);
     setLeftTab('chats');
@@ -351,6 +397,7 @@ export default function App() {
   };
 
   const handleSelectTool = (toolId: ToolContextId) => {
+    markActivelyWorking();
     const targetId = `tool-${toolId}`;
     lastToolChatIdRef.current = targetId;
     setActiveChatId(targetId);
@@ -359,6 +406,7 @@ export default function App() {
   };
 
   const handleCreateChat = async () => {
+    markActivelyWorking();
     const res = await fetch('/api/chats', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -412,12 +460,18 @@ export default function App() {
     }
   };
 
-  const handleDraftChange = useCallback((chatId: string, value: string) => {
-    setDraftsByChatId((prev) => {
-      if (prev[chatId] === value) return prev;
-      return { ...prev, [chatId]: value };
-    });
-  }, []);
+  const handleDraftChange = useCallback(
+    (chatId: string, value: string) => {
+      if (value.trim().length > 0) {
+        markActivelyWorking();
+      }
+      setDraftsByChatId((prev) => {
+        if (prev[chatId] === value) return prev;
+        return { ...prev, [chatId]: value };
+      });
+    },
+    [markActivelyWorking],
+  );
 
   const persistModelPreference = useCallback(
     (model: DialogModelId, effort?: ReasoningEffort) => {
@@ -437,6 +491,7 @@ export default function App() {
   );
 
   const handleSelectModel = (model: DialogModelId) => {
+    markActivelyWorking();
     modelPrefsTouchedRef.current = true;
     const restoredEffort = resolveReasoningForModel(
       model,
@@ -449,6 +504,7 @@ export default function App() {
   };
 
   const handleReasoningChange = (effort: ReasoningEffort) => {
+    markActivelyWorking();
     modelPrefsTouchedRef.current = true;
     const normalized = normalizeReasoningForModel(
       effort,
@@ -468,6 +524,7 @@ export default function App() {
   const handleSendMessage = async (text: string, targetChatId?: string) => {
     const resolvedChatId = targetChatId || activeChatId;
     if (!resolvedChatId) return;
+    markActivelyWorking();
     const tempUserId = `temp-user-${Date.now()}`;
     const tempAssistantId = `temp-stream-${Date.now()}`;
     const optimisticMsg: ChatMessage = {
@@ -731,6 +788,7 @@ export default function App() {
     values?: Record<string, string | number | boolean>,
   ) => {
     if (!activeChatId) return;
+    markActivelyWorking();
     const res = await fetch(
       `/api/chats/${encodeURIComponent(activeChatId)}/forms/${encodeURIComponent(formId)}`,
       {
@@ -791,6 +849,12 @@ export default function App() {
     toggleCall,
   } = useLiveCall({ callModel: activeCallModel, language });
 
+  useEffect(() => {
+    if (callState !== 'idle') {
+      markActivelyWorking();
+    }
+  }, [callState, markActivelyWorking]);
+
   if (loading || !settings) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 gap-2 text-sm">
@@ -836,17 +900,22 @@ export default function App() {
         </div>
       )}
 
-      <div ref={containerRef} className="flex-1 flex overflow-hidden min-h-0">
-        {/* Left Navigation Column (18% initial, resizable + smoothly collapsible) */}
+      <div ref={containerRef} className="relative flex-1 flex overflow-hidden min-h-0">
+        {/* Left Navigation Column (18% initial, 64px clickable icon rail during active work + smooth left-edge drawer) */}
         <LeftSidebar
           language={language}
           widthPercent={leftWidthPct}
+          expandedWidthPx={leftExpandedWidthPx}
           collapsed={leftCollapsed}
+          railActive={railActive}
+          overlayOpen={overlayOpen}
           isResizing={isResizing}
+          onHoverChange={setLeftHovered}
+          onHoldOpenChange={setLeftHoldOpen}
           leftTab={leftTab}
           onLeftTabChange={handleLeftTabChange}
           viewMode={viewMode}
-          onViewModeChange={setViewMode}
+          onViewModeChange={handleViewModeChange}
           chats={chats}
           activeChatId={activeChatId}
           onSelectChat={handleSelectChat}
@@ -862,7 +931,7 @@ export default function App() {
           aria-orientation="vertical"
           onPointerDown={() => startDrag('left')}
           className={`relative w-1 shrink-0 overflow-visible bg-transparent transition-colors ${
-            leftCollapsed
+            leftCollapsed || railActive
               ? 'cursor-default'
               : 'cursor-col-resize hover:bg-blue-500/40 active:bg-blue-600'
           }`}
@@ -996,7 +1065,11 @@ export default function App() {
             </div>
 
             {/* Right Workspace Column (~62% remaining) */}
-            <main className="flex-1 min-w-0 h-full overflow-hidden bg-white dark:bg-slate-900">
+            <main
+              onPointerDown={markActivelyWorking}
+              onFocusCapture={markActivelyWorking}
+              className="flex-1 min-w-0 h-full overflow-hidden bg-white dark:bg-slate-900"
+            >
               {activeChat?.kind === 'tool' && activeChat.toolId === 'tasks' ? (
                 <TasksWorkspace
                   language={language}

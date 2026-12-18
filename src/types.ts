@@ -27,7 +27,8 @@ export type DialogModelId = string;
 export type EchoCheckModelId = string;
 export type ReasoningEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh';
 export type SttProvider = 'nemotron' | 'openai_whisper';
-export type CallModelId = 'gemini-4-live' | 'gpt-live';
+export type CallModelId = 'gemini-4-live' | 'gpt-live-1.1';
+export type EndpointConnectionMode = 'default' | 'provider' | 'custom';
 
 export interface ReasoningStep {
   id: string;
@@ -306,6 +307,14 @@ export interface NemotronStatus {
   modelLabel: string;
 }
 
+export interface CallModelPublicConfig {
+  endpointMode: EndpointConnectionMode;
+  baseUrl: string;
+  hasApiKey: boolean;
+  verified: boolean;
+  verifyMessage: string;
+}
+
 export interface SettingsStatus {
   hasOpenaiKey: boolean;
   openaiBaseUrl: string;
@@ -314,7 +323,15 @@ export interface SettingsStatus {
   reasoningEffort: ReasoningEffort;
   reasoningByModel?: Record<string, ReasoningEffort>;
   sttProvider: SttProvider;
+  sttEndpointMode: EndpointConnectionMode;
+  sttBaseUrl: string;
   callModel: CallModelId;
+  callEndpointMode: EndpointConnectionMode;
+  callBaseUrl: string;
+  hasCallApiKey: boolean;
+  callVerified: boolean;
+  callVerifyMessage: string;
+  callConfigs?: Record<CallModelId, CallModelPublicConfig>;
   hasSttOpenaiKey: boolean;
   sttOpenaiVerified: boolean;
   sttOpenaiVerifyMessage: string;

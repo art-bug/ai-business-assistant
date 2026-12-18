@@ -2,42 +2,293 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { GoogleGenAI, Modality, type LiveServerMessage } from '@google/genai';
 import WebSocket, { WebSocketServer } from 'ws';
-import { DEFAULT_CALL_MODEL, detectApiProvider, isCallModelId } from '../src/models.ts';
+import {
+  DEFAULT_CALL_MODEL,
+  detectApiProvider,
+  normalizeCallModelId,
+} from '../src/models.ts';
 import type { CallModelId } from '../src/types.ts';
+import {
+  createOpenAiClient,
+  DEFAULT_OPENAI_BASE_URL,
+  validateOpenAiBaseUrl,
+} from './integrations.ts';
 import { roundDurationSec } from './pricing.ts';
 import { store } from './storage.ts';
 
 const GEMINI_LIVE_ENV_KEY = process.env.GEMINI_API_KEY?.trim() || '';
 
-// Module-scope Google GenAI Live client with v1beta (required for BidiGenerateContent)
-export const liveAi = GEMINI_LIVE_ENV_KEY
-  ? new GoogleGenAI({
-      apiKey: GEMINI_LIVE_ENV_KEY,
-      apiVersion: 'v1beta',
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    })
-  : null;
-
-function getGeminiLiveClient(): GoogleGenAI | null {
-  if (liveAi) return liveAi;
-  const provider = detectApiProvider(store.getOpenAiBaseUrl());
-  const configuredKey = store.getOpenAiKey().trim();
-  if (provider === 'google' && configuredKey) {
-    return new GoogleGenAI({
-      apiKey: configuredKey,
-      apiVersion: 'v1beta',
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
+function normalizeGoogleLiveBaseUrl(baseUrl?: string): string | undefined {
+  const clean = (baseUrl || '').trim().replace(/\/+$/, '');
+  if (!clean || clean === DEFAULT_OPENAI_BASE_URL) return undefined;
+  if (/^https:\/\/generativelanguage\.googleapis\.com/i.test(clean)) {
+    return undefined;
   }
-  return null;
+  return clean.replace(/\/v1(?:beta)?\/openai$/i, '');
+}
+
+function buildGeminiLiveClient(
+  apiKeyOverride?: string,
+  baseUrlOverride?: string,
+): { client: GoogleGenAI; effectiveBaseUrl: string } | null {
+  const mode = store.getCallEndpointMode('gemini-4-live');
+  const generalKey = store.getOpenAiKey().trim();
+  const generalBaseUrl = store.getOpenAiBaseUrl().trim();
+  const generalProvider = detectApiProvider(generalBaseUrl);
+
+  const dedicatedKey = (
+    apiKeyOverride || store.getDedicatedCallApiKey('gemini-4-live')
+  ).trim();
+  const dedicatedBaseUrl =
+    typeof baseUrlOverride === 'string'
+      ? baseUrlOverride.trim()
+      : store.getDedicatedCallBaseUrl('gemini-4-live').trim();
+
+  let apiKeyToUse = '';
+  let customHttpBaseUrl: string | undefined;
+
+  if (mode === 'default' && !apiKeyOverride && typeof baseUrlOverride !== 'string') {
+    if (generalProvider === 'google' && generalKey) {
+      apiKeyToUse = generalKey;
+      customHttpBaseUrl = normalizeGoogleLiveBaseUrl(generalBaseUrl);
+    } else if (GEMINI_LIVE_ENV_KEY) {
+      apiKeyToUse = GEMINI_LIVE_ENV_KEY;
+      customHttpBaseUrl = undefined;
+    } else if (generalKey && generalProvider === 'custom') {
+      apiKeyToUse = generalKey;
+      customHttpBaseUrl = normalizeGoogleLiveBaseUrl(generalBaseUrl);
+    }
+  } else if (mode === 'provider') {
+    customHttpBaseUrl = undefined;
+    apiKeyToUse = dedicatedKey;
+  } else {
+    const effectiveBaseUrl = dedicatedBaseUrl
+      ? validateOpenAiBaseUrl(dedicatedBaseUrl)
+      : '';
+    if (dedicatedKey && effectiveBaseUrl) {
+      apiKeyToUse = dedicatedKey;
+      customHttpBaseUrl = normalizeGoogleLiveBaseUrl(effectiveBaseUrl);
+    }
+  }
+
+  if (!apiKeyToUse) return null;
+
+  const httpOptions: { baseUrl?: string; headers: Record<string, string> } = {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  };
+  if (customHttpBaseUrl) {
+    httpOptions.baseUrl = customHttpBaseUrl;
+  }
+
+  return {
+    client: new GoogleGenAI({
+      apiKey: apiKeyToUse,
+      apiVersion: 'v1beta',
+      httpOptions,
+    }),
+    effectiveBaseUrl: customHttpBaseUrl || 'https://generativelanguage.googleapis.com',
+  };
+}
+
+function resolveUpstreamGptLiveModel(): string {
+  const available = store.getDb().settings.openaiAvailableModels || [];
+  if (available.includes('gpt-live-1.1')) return 'gpt-live-1.1';
+  if (available.includes('gpt-realtime-2.1')) return 'gpt-realtime-2.1';
+  if (available.includes('gpt-live-1')) return 'gpt-live-1';
+  if (available.includes('gpt-live')) return 'gpt-live';
+  return 'gpt-live-1.1';
+}
+
+export async function verifyCallConnection(params?: {
+  callModelOverride?: unknown;
+  apiKeyOverride?: string;
+  baseUrlOverride?: string;
+}): Promise<{ ok: boolean; message: string; durationSec: number }> {
+  const started = Date.now();
+  const callModel: CallModelId =
+    normalizeCallModelId(params?.callModelOverride) ||
+    normalizeCallModelId(store.getDb().settings.callModel) ||
+    DEFAULT_CALL_MODEL;
+
+  const callMode = store.getCallEndpointMode(callModel);
+  const rawBaseOverride = params?.baseUrlOverride;
+  let effectiveBaseUrl = store.getCallBaseUrl(callModel).trim();
+  if (typeof rawBaseOverride === 'string' && rawBaseOverride.trim()) {
+    effectiveBaseUrl = validateOpenAiBaseUrl(rawBaseOverride);
+  }
+  const effectiveKey = (
+    params?.apiKeyOverride?.trim() || store.getCallApiKey(callModel)
+  ).trim();
+
+  if (callModel === 'gpt-live-1.1') {
+    if (callMode === 'custom' && !effectiveBaseUrl) {
+      return {
+        ok: false,
+        message: 'Укажите кастомный Base URL для модели звонка',
+        durationSec: 0,
+      };
+    }
+    if (!effectiveKey) {
+      return {
+        ok: false,
+        message:
+          callMode === 'default'
+            ? 'Задайте общий API-токен в блоке «Доступы»'
+            : 'Укажите отдельный токен для звонка (общий токен в этом режиме не используется)',
+        durationSec: 0,
+      };
+    }
+    const client = createOpenAiClient(effectiveKey, effectiveBaseUrl);
+    const candidates = ['gpt-live-1.1', 'gpt-realtime-2.1', 'gpt-live-1', 'gpt-live'];
+    let verifiedModel = '';
+    try {
+      let lastLookupErr: unknown = null;
+      for (const candidate of candidates) {
+        try {
+          await client.models.retrieve(candidate);
+          verifiedModel = candidate;
+          lastLookupErr = null;
+          break;
+        } catch (err) {
+          lastLookupErr = err;
+          const status = (err as { status?: number })?.status;
+          if (status !== 400 && status !== 404) {
+            throw err;
+          }
+        }
+      }
+
+      if (!verifiedModel) {
+        const list = await client.models.list();
+        const matched = list.data.find((m) =>
+          /(gpt-live|gpt-realtime)/i.test(m.id),
+        );
+        verifiedModel = matched?.id || candidates[0];
+        if (!list.data.length && lastLookupErr) {
+          throw lastLookupErr;
+        }
+      }
+
+      const durationSec = roundDurationSec(Date.now() - started);
+      store.addLog({
+        module: 'settings',
+        actionType: 'Проверка модели звонка (GPT Live 1.1)',
+        decisionSummary: `Подключение подтверждено (${verifiedModel}, ${effectiveBaseUrl})`,
+        reasoningSummary: `Проверен доступ к голосовой модели ${verifiedModel} по адресу ${effectiveBaseUrl}.`,
+        toolsCalledRu: ['Проверка доступа звонка'],
+        status: 'success',
+        model: verifiedModel,
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        durationSec,
+        costUsd: 0,
+      });
+      return {
+        ok: true,
+        message: `Подключение подтверждено (${effectiveBaseUrl}), доступна модель ${verifiedModel}`,
+        durationSec,
+      };
+    } catch (err) {
+      const durationSec = roundDurationSec(Date.now() - started);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      store.addLog({
+        module: 'settings',
+        actionType: 'Проверка модели звонка (GPT Live 1.1)',
+        decisionSummary: `Ошибка проверки звонка (${effectiveBaseUrl})`,
+        reasoningSummary: errMsg,
+        toolsCalledRu: ['Проверка доступа звонка'],
+        status: 'error',
+        model: 'gpt-live-1.1',
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        durationSec,
+        costUsd: 0,
+      });
+      return { ok: false, message: errMsg, durationSec };
+    }
+  }
+
+  // gemini-4-live verification
+  const geminiResolved = buildGeminiLiveClient(
+    params?.apiKeyOverride,
+    params?.baseUrlOverride,
+  );
+  if (!geminiResolved) {
+    return {
+      ok: false,
+      message:
+        callMode === 'default'
+          ? 'Задайте Google API-ключ в общих настройках или GEMINI_API_KEY на сервере'
+          : callMode === 'custom' && !effectiveBaseUrl
+            ? 'Укажите кастомный Base URL и отдельный токен для звонка'
+            : 'Укажите отдельный токен для модели звонка (общий токен в этом режиме не используется)',
+      durationSec: 0,
+    };
+  }
+
+  try {
+    try {
+      await geminiResolved.client.models.get({ model: 'gemini-4-live' });
+    } catch (firstErr) {
+      const status = (firstErr as { status?: number })?.status;
+      if (status !== 400 && status !== 404) {
+        throw firstErr;
+      }
+      if (
+        detectApiProvider(effectiveBaseUrl) !== 'google' &&
+        effectiveBaseUrl !== DEFAULT_OPENAI_BASE_URL &&
+        effectiveKey
+      ) {
+        const oaClient = createOpenAiClient(effectiveKey, effectiveBaseUrl);
+        await oaClient.models.list();
+      } else {
+        await geminiResolved.client.models.list({ config: { pageSize: 5 } });
+      }
+    }
+
+    const durationSec = roundDurationSec(Date.now() - started);
+    store.addLog({
+      module: 'settings',
+      actionType: 'Проверка модели звонка (Gemini 4 Live)',
+      decisionSummary: `Подключение Gemini 4 Live подтверждено (${geminiResolved.effectiveBaseUrl})`,
+      reasoningSummary: `Проверен доступ к Gemini Live API по адресу ${geminiResolved.effectiveBaseUrl}.`,
+      toolsCalledRu: ['Проверка доступа звонка'],
+      status: 'success',
+      model: 'gemini-4-live',
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec,
+      costUsd: 0,
+    });
+    return {
+      ok: true,
+      message: `Подключение Gemini 4 Live подтверждено (${geminiResolved.effectiveBaseUrl})`,
+      durationSec,
+    };
+  } catch (err) {
+    const durationSec = roundDurationSec(Date.now() - started);
+    const errMsg = err instanceof Error ? err.message : String(err);
+    store.addLog({
+      module: 'settings',
+      actionType: 'Проверка модели звонка (Gemini 4 Live)',
+      decisionSummary: `Ошибка проверки Gemini 4 Live (${geminiResolved.effectiveBaseUrl})`,
+      reasoningSummary: errMsg,
+      toolsCalledRu: ['Проверка доступа звонка'],
+      status: 'error',
+      model: 'gemini-4-live',
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      durationSec,
+      costUsd: 0,
+    });
+    return { ok: false, message: errMsg, durationSec };
+  }
 }
 
 function upsamplePcm16From16kTo24kBase64(base64Pcm16: string): string {
@@ -109,11 +360,10 @@ export function attachLiveCallWebSocket(
     const queryModel = reqUrlObj.searchParams.get('model');
     const language = reqUrlObj.searchParams.get('lang') === 'en' ? 'en' : 'ru';
     const settingsCallModel = store.getDb().settings.callModel;
-    const callModel: CallModelId = isCallModelId(queryModel)
-      ? queryModel
-      : isCallModelId(settingsCallModel)
-        ? settingsCallModel
-        : DEFAULT_CALL_MODEL;
+    const callModel: CallModelId =
+      normalizeCallModelId(queryModel) ||
+      normalizeCallModelId(settingsCallModel) ||
+      DEFAULT_CALL_MODEL;
 
     const sendJson = (payload: Record<string, unknown>) => {
       if (clientWs.readyState === WebSocket.OPEN) {
@@ -128,14 +378,20 @@ export function attachLiveCallWebSocket(
     };
 
     if (callModel === 'gemini-4-live') {
-      const client = getGeminiLiveClient();
+      const callMode = store.getCallEndpointMode('gemini-4-live');
+      const geminiResolved = buildGeminiLiveClient();
+      const client = geminiResolved?.client || null;
       if (!client) {
         sendJson({
           type: 'error',
           message:
-            language === 'en'
-              ? 'Gemini Live API key is not configured (set GEMINI_API_KEY or select Google provider with key in Settings).'
-              : 'Ключ Gemini Live API не настроен (задайте GEMINI_API_KEY на сервере или выберите Google с ключом в Настройках).',
+            callMode === 'default'
+              ? language === 'en'
+                ? 'Gemini Live API key is not configured (set GEMINI_API_KEY or select Google provider with key in Settings).'
+                : 'Ключ Gemini Live API не настроен (задайте GEMINI_API_KEY на сервере или выберите Google с ключом в Настройках).'
+              : language === 'en'
+                ? 'A dedicated token is required for this Call Model mode (the shared token is not used).'
+                : 'Укажите отдельный токен для модели звонка (общий токен в этом режиме не используется).',
         });
         safeCloseClient(1008, 'Missing Gemini Live API key');
         return;
@@ -262,25 +518,32 @@ export function attachLiveCallWebSocket(
       return;
     }
 
-    // GPT Live path
-    const openAiKey = store.getOpenAiKey().trim();
-    if (!openAiKey) {
+    // GPT Live 1.1 path
+    const callMode = store.getCallEndpointMode('gpt-live-1.1');
+    const callApiKey = store.getCallApiKey('gpt-live-1.1').trim();
+    const callBaseUrl = store.getCallBaseUrl('gpt-live-1.1').trim();
+    if (!callApiKey || (callMode === 'custom' && !callBaseUrl)) {
       sendJson({
         type: 'error',
         message:
-          language === 'en'
-            ? 'API key is not configured in Settings -> Access for GPT Live.'
-            : 'Укажите API-ключ в разделе «Настройки -> Доступы» для звонков через GPT Live.',
+          callMode === 'default'
+            ? language === 'en'
+              ? 'API key is not configured for GPT Live 1.1 (configure in Settings -> Access credentials).'
+              : 'Задайте общий API-токен в разделе «Настройки -> Доступы» для звонков через GPT Live 1.1.'
+            : language === 'en'
+              ? 'A dedicated token is required for GPT Live 1.1 in this connection mode (shared token is not used).'
+              : 'Укажите отдельный токен в разделе «Настройки -> Модель для звонка» (общий токен в этом режиме не используется).',
       });
-      safeCloseClient(1008, 'Missing OpenAI API key');
+      safeCloseClient(1008, 'Missing Call API key');
       return;
     }
 
-    const upstreamUrl = buildOpenAiRealtimeWsUrl(store.getOpenAiBaseUrl(), 'gpt-live');
+    const upstreamGptModel = resolveUpstreamGptLiveModel();
+    const upstreamUrl = buildOpenAiRealtimeWsUrl(callBaseUrl, upstreamGptModel);
     let closed = false;
     const upstreamWs = new WebSocket(upstreamUrl, {
       headers: {
-        Authorization: `Bearer ${openAiKey}`,
+        Authorization: `Bearer ${callApiKey}`,
         'OpenAI-Beta': 'realtime=v1',
       },
     });
@@ -299,7 +562,7 @@ export function attachLiveCallWebSocket(
           },
         }),
       );
-      sendJson({ type: 'ready', model: 'gpt-live' });
+      sendJson({ type: 'ready', model: upstreamGptModel });
     });
 
     upstreamWs.on('message', (data) => {
@@ -325,7 +588,7 @@ export function attachLiveCallWebSocket(
         } else if (ev.type === 'error') {
           sendJson({
             type: 'error',
-            message: ev.error?.message || 'Ошибка GPT Live',
+            message: ev.error?.message || 'Ошибка GPT Live 1.1',
           });
         }
       } catch {
@@ -336,7 +599,7 @@ export function attachLiveCallWebSocket(
     upstreamWs.on('error', (err) => {
       sendJson({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Ошибка подключения к GPT Live',
+        message: err instanceof Error ? err.message : 'Ошибка подключения к GPT Live 1.1',
       });
     });
 
@@ -378,12 +641,12 @@ export function attachLiveCallWebSocket(
       const durationSec = roundDurationSec(Date.now() - startedAt);
       store.addLog({
         module: 'chat',
-        actionType: 'Голосовой звонок (GPT Live)',
+        actionType: 'Голосовой звонок (GPT Live 1.1)',
         decisionSummary: `Голосовой сеанс завершён (${durationSec} с)`,
-        reasoningSummary: 'Двусторонний голосовой поток через GPT Live.',
-        toolsCalledRu: ['Голосовой звонок (GPT Live)'],
+        reasoningSummary: `Двусторонний голосовой поток через ${upstreamGptModel} (${callBaseUrl}).`,
+        toolsCalledRu: ['Голосовой звонок (GPT Live 1.1)'],
         status: 'success',
-        model: 'gpt-live',
+        model: upstreamGptModel,
         promptTokens: 0,
         completionTokens: 0,
         totalTokens: 0,
