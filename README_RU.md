@@ -4,6 +4,8 @@
 
 Локальное и серверное рабочее пространство AI-ассистента с инструментами управления задачами, календарём, документами (RAG), анализом совещаний, интеграцией Telegram-бота и журналом решений и расходов.
 
+- **Развёрнутое приложение (Google Apps Script):** https://script.google.com/macros/s/AKfycbzDzx44m9VqCDh_l8Le1tRCfhw-s1XXo7RK3HDMmZeIuPay61bkBxVLyXNzB1TxDzRKlQ/exec (инструкция: [`apps-script/README.md`](apps-script/README.md))
+
 ## Основные возможности
 
 - **AI-чаты с потоковыми ответами, выбором модели и ризонинга**

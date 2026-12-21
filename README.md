@@ -4,6 +4,8 @@
 
 A local and self-hosted AI assistant workspace combining task management, calendar scheduling, a RAG document knowledge base, meeting transcription & analysis, Telegram bot integration, and a transparent decision & cost log.
 
+- **Deployed App (Google Apps Script):** https://script.google.com/macros/s/AKfycbzDzx44m9VqCDh_l8Le1tRCfhw-s1XXo7RK3HDMmZeIuPay61bkBxVLyXNzB1TxDzRKlQ/exec (setup guide: [`apps-script/README.md`](apps-script/README.md))
+
 ## Key Features
 
 - **Streaming AI Chats with Model & Reasoning Controls**
