@@ -1,0 +1,1175 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FocusDesk</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { darkMode: 'class' };
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
+      --font-sans: 'DM Sans', system-ui, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    }
+    html, body { height: 100%; margin: 0; font-family: var(--font-sans); overflow: hidden; }
+    .font-display { font-family: var(--font-display); }
+    .font-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.28); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.5); }
+    .thin-scroll { scrollbar-width: thin; }
+    .drawer-panel {
+      transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease-out;
+      will-change: transform, opacity;
+    }
+    .aside-smooth {
+      transition: width 240ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+  </style>
+</head>
+<body class="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="h-12 shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 flex items-center justify-between gap-3">
+    <div class="flex items-center gap-3 min-w-0">
+      <span class="font-display font-semibold text-base tracking-tight whitespace-nowrap">FocusDesk</span>
+      <span class="text-slate-300 dark:text-slate-700">/</span>
+      <span id="hdr-context" class="text-sm text-slate-600 dark:text-slate-400 truncate">Новый чат</span>
+    </div>
+    <div class="flex items-center gap-2 shrink-0">
+      <button id="btn-call" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700 transition-colors cursor-pointer">
+        <span id="btn-call-label">Позвонить</span>
+      </button>
+      <div class="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5">
+        <button id="btn-lang-ru" type="button" class="px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer">RU</button>
+        <button id="btn-lang-en" type="button" class="px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer">EN</button>
+      </div>
+      <button id="btn-theme" type="button" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer">
+        Тёмная
+      </button>
+    </div>
+  </header>
+
+  <!-- Toast Banner -->
+  <div id="toast" class="hidden fixed bottom-4 right-4 z-50 max-w-sm px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg text-xs text-slate-800 dark:text-slate-100"></div>
+
+  <!-- Main Workspace -->
+  <div class="relative flex-1 flex min-h-0 overflow-hidden">
+    <!-- Structural Left Sidebar (Full initially, 64px Icon Rail during active work) -->
+    <aside id="left-aside" class="aside-smooth h-full shrink-0 flex flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none overflow-hidden" style="width: 248px;"></aside>
+
+    <!-- Left-edge Overlay Drawer (slides smoothly only when hovering x=0..8px in icon-rail mode) -->
+    <div id="left-drawer" class="drawer-panel hidden absolute left-0 top-0 bottom-0 z-40 flex flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shadow-xl select-none overflow-hidden" style="width: 248px; transform: translateX(-100%); opacity: 0; pointer-events: none;"></div>
+
+    <!-- Center & Right Container -->
+    <div id="main-area" class="flex-1 flex min-w-0 min-h-0 overflow-hidden"></div>
+  </div>
+
+<script>
+(function () {
+  'use strict';
+
+  var ICON_RAIL_WIDTH = 64;
+  var FULL_SIDEBAR_WIDTH = 248;
+
+  var API_PROVIDERS = [
+    { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', isGateway: false },
+    { id: 'google', label: 'Google', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', isGateway: false },
+    { id: 'anthropic', label: 'Anthropic', baseUrl: 'https://api.anthropic.com/v1', isGateway: false },
+    { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', isGateway: false },
+    { id: 'xai', label: 'xAI', baseUrl: 'https://api.x.ai/v1', isGateway: false },
+    { id: 'qwen', label: 'Qwen', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', isGateway: false },
+    { id: 'mistral', label: 'Mistral', baseUrl: 'https://api.mistral.ai/v1', isGateway: false },
+    { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', isGateway: true },
+    { id: 'routerai', label: 'RouterAI', baseUrl: 'https://routerai.ru/api/v1', isGateway: true },
+    { id: 'custom', label: 'Custom', baseUrl: '', isGateway: true },
+  ];
+
+  var DIALOG_MODELS = [
+    { id: 'gpt-6-luna', provider: 'openai', label: 'GPT-6 Luna', light: true },
+    { id: 'gpt-6.1-terra', provider: 'openai', label: 'GPT-6.1 Terra', light: false },
+    { id: 'gpt-6.2-sol', provider: 'openai', label: 'GPT-6.2 Sol', light: false },
+    { id: 'gemini-4-hydrogen', provider: 'google', label: 'Gemini 4 Hydrogen', light: true },
+    { id: 'gemini-4-argon', provider: 'google', label: 'Gemini 4 Argon', light: true },
+    { id: 'gemini-4-neon', provider: 'google', label: 'Gemini 4 Neon', light: false },
+    { id: 'claude-haiku-5-5', provider: 'anthropic', label: 'Claude 5.5 Haiku', light: true },
+    { id: 'claude-sonnet-5-5', provider: 'anthropic', label: 'Claude 5.5 Sonnet', light: false },
+    { id: 'deepseek-flash', provider: 'deepseek', label: 'DeepSeek Flash', light: true },
+    { id: 'deepseek-v4-pro', provider: 'deepseek', label: 'DeepSeek V4 Pro', light: false },
+    { id: 'grok-4-3', provider: 'xai', label: 'Grok 4.3', light: true },
+    { id: 'grok-4-7', provider: 'xai', label: 'Grok 4.7', light: false },
+    { id: 'qwen4-35b-a3b', provider: 'qwen', label: 'Qwen4 35B A3B', light: true },
+    { id: 'qwen4-max', provider: 'qwen', label: 'Qwen4 Max', light: false },
+    { id: 'mistral-5-nano', provider: 'mistral', label: 'Mistral 5 Nano', light: true },
+    { id: 'mistral-5-flash', provider: 'mistral', label: 'Mistral 5 Flash', light: false },
+    { id: 'mistral-small-4', provider: 'mistral', label: 'Mistral Small 4', light: true },
+  ];
+
+  var TOOL_ITEMS = [
+    { id: 'tasks', ru: 'Задачи', en: 'Tasks', icon: '☑' },
+    { id: 'calendar', ru: 'Календарь', en: 'Calendar', icon: '📅' },
+    { id: 'documents', ru: 'Документы', en: 'Documents', icon: '📄' },
+    { id: 'meetings', ru: 'Встречи', en: 'Meetings', icon: '👥' },
+    { id: 'telegram', ru: 'Telegram', en: 'Telegram', icon: '✈' },
+  ];
+
+  var CALL_MODELS = [
+    { id: 'gemini-4-live', label: 'Gemini 4 Live', providerLabel: 'Google', officialUrl: 'https://generativelanguage.googleapis.com' },
+    { id: 'gpt-live-1.1', label: 'GPT Live 1.1', providerLabel: 'OpenAI', officialUrl: 'https://api.openai.com/v1' },
+  ];
+
+  var state = {
+    lang: localStorage.getItem('fd_lang') || 'ru',
+    theme: localStorage.getItem('fd_theme') || 'light',
+    viewMode: 'workspace', // workspace | admin | settings
+    leftTab: 'chats',
+    railActive: false,
+    drawerOpen: false,
+    activeChatId: 'chat-general-1',
+    chats: [],
+    messages: {},
+    documents: [],
+    meetings: [],
+    calendarEvents: [],
+    calendarError: '',
+    todoistTasks: [],
+    todoistConnected: false,
+    telegramGroups: [],
+    telegramMessages: {},
+    selectedTgChatId: null,
+    logs: [],
+    settings: null,
+    sending: false,
+    draft: '',
+    ragResults: [],
+    // Synchronized sidebar scroll state
+    scrollState: {
+      chats: { top: 0, atBottom: false },
+      tools: { top: 0, atBottom: false },
+    },
+    syncingScroll: false,
+    // Settings: ALL blocks collapsed by default
+    collapsedSections: {
+      credentials: true,
+      integrations: true,
+      openai: true,
+      todoist: true,
+      telegram: true,
+      google: true,
+      stt: true,
+      call: true,
+    },
+    // Settings drafts (so echo model switch never resets provider)
+    draftProvider: 'openai',
+    draftBaseUrl: 'https://api.openai.com/v1',
+    draftCheckModel: 'gpt-6-luna',
+    callDrafts: {
+      'gemini-4-live': { endpointMode: 'default', baseUrl: '', token: '', statusText: '', statusOk: null },
+      'gpt-live-1.1': { endpointMode: 'default', baseUrl: '', token: '', statusText: '', statusOk: null },
+    },
+    sttDraft: { endpointMode: 'default', baseUrl: '', token: '', statusText: '', statusOk: null },
+    statusMsg: {},
+  };
+
+  function tr(ru, en) { return state.lang === 'en' ? en : ru; }
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function showToast(msg) {
+    var el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(window.__fdToastT);
+    window.__fdToastT = setTimeout(function () { el.classList.add('hidden'); }, 3600);
+  }
+
+  function gasRun(fnName) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (resolve, reject) {
+      if (typeof google === 'undefined' || !google.script || !google.script.run) {
+        reject(new Error('Откройте файл внутри Google Apps Script Web App'));
+        return;
+      }
+      var runner = google.script.run
+        .withSuccessHandler(resolve)
+        .withFailureHandler(function (err) {
+          reject(new Error((err && err.message) ? err.message : String(err)));
+        });
+      runner[fnName].apply(runner, args);
+    });
+  }
+
+  function detectProvider(baseUrl) {
+    var clean = String(baseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+    for (var i = 0; i < API_PROVIDERS.length; i++) {
+      if (API_PROVIDERS[i].id !== 'custom' && API_PROVIDERS[i].baseUrl.toLowerCase() === clean) {
+        return API_PROVIDERS[i].id;
+      }
+    }
+    return clean ? 'custom' : 'openai';
+  }
+
+  function isGatewayProvider(providerId) {
+    for (var i = 0; i < API_PROVIDERS.length; i++) {
+      if (API_PROVIDERS[i].id === providerId) return API_PROVIDERS[i].isGateway;
+    }
+    return true;
+  }
+
+  function getModelsForProvider(providerId, discoveredIds) {
+    if (!isGatewayProvider(providerId)) {
+      if (Array.isArray(discoveredIds) && discoveredIds.length > 0) {
+        var matching = discoveredIds.filter(function (id) {
+          return id.toLowerCase().indexOf(providerId === 'xai' ? 'grok' : providerId === 'google' ? 'gemini' : providerId === 'anthropic' ? 'claude' : providerId === 'openai' ? 'gpt' : providerId) >= 0;
+        });
+        if (matching.length > 0) {
+          return matching.map(function (id) { return { id: id, label: id, light: /luna|nano|mini|flash|haiku|argon|hydrogen/i.test(id) }; });
+        }
+      }
+      return DIALOG_MODELS.filter(function (m) { return m.provider === providerId; });
+    }
+    if (Array.isArray(discoveredIds) && discoveredIds.length > 0) {
+      return discoveredIds.slice(0, 60).map(function (id) { return { id: id, label: id, light: /luna|nano|mini|flash|haiku|argon|hydrogen/i.test(id) }; });
+    }
+    return DIALOG_MODELS;
+  }
+
+  function applySettingsToDrafts(s) {
+    if (!s) return;
+    state.settings = s;
+    state.draftBaseUrl = s.openaiBaseUrl || 'https://api.openai.com/v1';
+    state.draftProvider = detectProvider(state.draftBaseUrl);
+    state.draftCheckModel = s.openaiCheckModel || 'gpt-6-luna';
+    state.sttDraft.endpointMode = s.sttEndpointMode || 'default';
+    state.sttDraft.baseUrl = s.sttBaseUrl || '';
+    state.sttDraft.statusText = s.sttOpenaiVerifyMessage || '';
+    state.sttDraft.statusOk = (s.hasSttOpenaiKey || s.sttOpenaiVerified || s.sttOpenaiVerifyMessage) ? Boolean(s.sttOpenaiVerified) : null;
+    CALL_MODELS.forEach(function (cm) {
+      var cfg = (s.callConfigs && s.callConfigs[cm.id]) || { endpointMode: 'default', baseUrl: '', verified: false, verifyMessage: '' };
+      state.callDrafts[cm.id].endpointMode = cfg.endpointMode || 'default';
+      state.callDrafts[cm.id].baseUrl = cfg.baseUrl || '';
+      state.callDrafts[cm.id].statusText = cfg.verifyMessage || '';
+      state.callDrafts[cm.id].statusOk = (cfg.hasApiKey || cfg.verified || cfg.verifyMessage) ? Boolean(cfg.verified) : null;
+    });
+  }
+
+  function applyThemeAndLang() {
+    document.documentElement.classList.toggle('dark', state.theme === 'dark');
+    document.getElementById('btn-theme').textContent = state.theme === 'dark' ? tr('Светлая', 'Light') : tr('Тёмная', 'Dark');
+    document.getElementById('btn-call-label').textContent = tr('Позвонить', 'Call');
+    document.getElementById('btn-lang-ru').className = 'px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer ' + (state.lang === 'ru' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300');
+    document.getElementById('btn-lang-en').className = 'px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer ' + (state.lang === 'en' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300');
+    var activeChat = state.chats.find(function (c) { return c.id === state.activeChatId; });
+    var ctx = state.viewMode === 'admin'
+      ? tr('Админ-панель', 'Admin Logs')
+      : state.viewMode === 'settings'
+        ? tr('Настройки', 'Settings')
+        : (activeChat && activeChat.kind === 'tool')
+          ? (TOOL_ITEMS.find(function (ti) { return ti.id === activeChat.toolId; }) || {})[state.lang] || activeChat.title
+          : (activeChat ? activeChat.title : tr('Новый чат', 'New chat'));
+    document.getElementById('hdr-context').textContent = ctx;
+  }
+
+  // -------------------------------------------------------------------------
+  // Synchronized Left Sidebar (Full / 64px Icon Rail / Left-edge Drawer)
+  // -------------------------------------------------------------------------
+
+  function bindListScrollSync(container, tab) {
+    if (!container) return;
+    var saved = state.scrollState[tab];
+    var max = Math.max(0, container.scrollHeight - container.clientHeight);
+    container.scrollTop = saved.atBottom ? max : Math.min(saved.top, max);
+    container.addEventListener('scroll', function () {
+      if (state.syncingScroll) return;
+      var curMax = Math.max(0, container.scrollHeight - container.clientHeight);
+      var next = { top: container.scrollTop, atBottom: curMax > 0 && container.scrollTop >= curMax - 1 };
+      state.scrollState[tab] = next;
+      state.syncingScroll = true;
+      document.querySelectorAll('[data-scroll-tab="' + tab + '"]').forEach(function (other) {
+        if (other !== container) {
+          var oMax = Math.max(0, other.scrollHeight - other.clientHeight);
+          other.scrollTop = next.atBottom ? oMax : Math.min(next.top, oMax);
+        }
+      });
+      requestAnimationFrame(function () { state.syncingScroll = false; });
+    });
+  }
+
+  function renderSidebarFullHtml(isDrawer) {
+    var generalChats = state.chats.filter(function (c) { return c.kind === 'general'; });
+    var tabsHtml =
+      '<div class="shrink-0 px-2.5 pt-3 pb-2 border-b border-slate-200 dark:border-slate-800">' +
+        '<div class="flex gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">' +
+          '<button data-action="tab" data-tab="chats" class="flex-1 py-1.5 text-xs font-medium rounded-md cursor-pointer ' + (state.leftTab === 'chats' && state.viewMode === 'workspace' ? 'bg-white dark:bg-slate-900 shadow-xs text-blue-600 dark:text-blue-400' : 'text-slate-500') + '">' + tr('Чаты', 'Chats') + '</button>' +
+          '<button data-action="tab" data-tab="tools" class="flex-1 py-1.5 text-xs font-medium rounded-md cursor-pointer ' + (state.leftTab === 'tools' && state.viewMode === 'workspace' ? 'bg-white dark:bg-slate-900 shadow-xs text-blue-600 dark:text-blue-400' : 'text-slate-500') + '">' + tr('Инструменты', 'Tools') + '</button>' +
+        '</div>' +
+      '</div>';
+
+    var bodyHtml = '';
+    if (state.leftTab === 'chats') {
+      var listClass = generalChats.length > 0 ? 'overflow-y-auto thin-scroll' : 'overflow-hidden';
+      bodyHtml =
+        '<div class="flex-1 min-h-0 flex flex-col">' +
+          '<div data-scroll-tab="chats" class="flex-1 min-h-0 ' + listClass + ' px-2.5 py-2 space-y-1.5">' +
+            generalChats.map(function (c) {
+              var active = state.viewMode === 'workspace' && state.activeChatId === c.id;
+              return '<div class="flex items-center gap-1 h-9 px-2.5 rounded-lg text-xs cursor-pointer ' + (active ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 font-medium' : 'hover:bg-slate-100 dark:hover:bg-slate-800 border border-transparent') + '" data-action="select-chat" data-id="' + esc(c.id) + '">' +
+                '<span class="truncate flex-1">' + esc(c.title) + '</span>' +
+                '<button data-action="delete-chat" data-id="' + esc(c.id) + '" title="' + tr('Удалить', 'Delete') + '" class="px-1 text-slate-400 hover:text-red-500 cursor-pointer">×</button>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+          '<div class="shrink-0 px-2.5 pb-2.5 pt-1">' +
+            '<button data-action="new-chat" class="w-full h-9 rounded-lg border border-dashed border-blue-500/50 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-xs font-medium cursor-pointer">+ ' + tr('Новый чат', 'New chat') + '</button>' +
+          '</div>' +
+        '</div>';
+    } else {
+      bodyHtml =
+        '<div data-scroll-tab="tools" class="flex-1 min-h-0 overflow-y-auto thin-scroll px-2.5 py-2 space-y-1.5">' +
+          TOOL_ITEMS.map(function (t) {
+            var active = state.viewMode === 'workspace' && state.activeChatId === 'tool-' + t.id;
+            return '<button data-action="select-tool" data-tool="' + t.id + '" class="w-full h-9 px-2.5 flex items-center gap-2 rounded-lg text-xs font-medium cursor-pointer ' + (active ? 'bg-blue-600 text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-800') + '">' +
+              '<span>' + t.icon + '</span><span class="truncate">' + esc(t[state.lang]) + '</span>' +
+            '</button>';
+          }).join('') +
+        '</div>';
+    }
+
+    var footerHtml =
+      '<div class="p-2.5 border-t border-slate-200 dark:border-slate-800 shrink-0 flex gap-1.5">' +
+        '<button data-action="view" data-view="admin" class="flex-1 h-9 rounded-lg text-xs font-medium cursor-pointer ' + (state.viewMode === 'admin' ? 'bg-orange-600 text-white' : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700') + '">' + tr('Админ', 'Admin') + '</button>' +
+        '<button data-action="view" data-view="settings" class="flex-1 h-9 rounded-lg text-xs font-medium cursor-pointer ' + (state.viewMode === 'settings' ? 'bg-blue-600 text-white' : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700') + '">' + tr('Настройки', 'Settings') + '</button>' +
+      '</div>';
+
+    return tabsHtml + bodyHtml + footerHtml;
+  }
+
+  function renderSidebarRailHtml() {
+    var generalChats = state.chats.filter(function (c) { return c.kind === 'general'; });
+    var listClass = generalChats.length > 0 ? 'overflow-y-auto thin-scroll' : 'overflow-hidden';
+
+    var body = state.leftTab === 'chats'
+      ? '<div class="flex-1 min-h-0 w-full flex flex-col">' +
+          '<div data-scroll-tab="chats" class="flex-1 min-h-0 w-full ' + listClass + ' py-2 flex flex-col items-center gap-1.5">' +
+            generalChats.map(function (c) {
+              var active = state.viewMode === 'workspace' && state.activeChatId === c.id;
+              return '<button data-action="select-chat" data-id="' + esc(c.id) + '" title="' + esc(c.title) + '" class="w-9 h-9 shrink-0 rounded-lg flex items-center justify-center text-xs cursor-pointer ' + (active ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 border border-blue-200 dark:border-blue-800' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800') + '">💬</button>';
+            }).join('') +
+          '</div>' +
+          '<div class="shrink-0 w-full pb-2.5 pt-1 flex justify-center">' +
+            '<button data-action="new-chat" title="' + tr('Новый чат', 'New chat') + '" class="w-9 h-9 rounded-lg border border-dashed border-blue-500/50 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-base cursor-pointer">+</button>' +
+          '</div>' +
+        '</div>'
+      : '<div data-scroll-tab="tools" class="flex-1 min-h-0 w-full overflow-y-auto thin-scroll py-2 flex flex-col items-center gap-1.5">' +
+          TOOL_ITEMS.map(function (t) {
+            var active = state.viewMode === 'workspace' && state.activeChatId === 'tool-' + t.id;
+            return '<button data-action="select-tool" data-tool="' + t.id + '" title="' + esc(t[state.lang]) + '" class="w-9 h-9 shrink-0 rounded-lg flex items-center justify-center text-sm cursor-pointer ' + (active ? 'bg-blue-600 text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-800') + '">' + t.icon + '</button>';
+          }).join('') +
+        '</div>';
+
+    return (
+      '<div class="relative flex-1 min-h-0 w-full flex flex-col">' +
+        '<div id="left-edge-sensor" class="absolute left-0 top-0 bottom-0 w-2 z-20"></div>' +
+        '<div class="shrink-0 w-full pt-3 pb-2 border-b border-slate-200 dark:border-slate-800 flex flex-col items-center gap-1">' +
+          '<button data-action="tab" data-tab="chats" title="' + tr('Чаты', 'Chats') + '" class="w-9 h-8 rounded-md flex items-center justify-center text-xs cursor-pointer ' + (state.leftTab === 'chats' && state.viewMode === 'workspace' ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 border border-blue-200 dark:border-blue-800' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800') + '">💬</button>' +
+          '<button data-action="tab" data-tab="tools" title="' + tr('Инструменты', 'Tools') + '" class="w-9 h-8 rounded-md flex items-center justify-center text-xs cursor-pointer ' + (state.leftTab === 'tools' && state.viewMode === 'workspace' ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 border border-blue-200 dark:border-blue-800' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800') + '">🛠</button>' +
+        '</div>' +
+        body +
+        '<div class="w-full py-2.5 border-t border-slate-200 dark:border-slate-800 shrink-0 flex flex-col items-center gap-1.5">' +
+          '<button data-action="view" data-view="admin" title="' + tr('Админ', 'Admin') + '" class="w-9 h-9 rounded-lg flex items-center justify-center text-xs cursor-pointer ' + (state.viewMode === 'admin' ? 'bg-orange-600 text-white' : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700') + '">📊</button>' +
+          '<button data-action="view" data-view="settings" title="' + tr('Настройки', 'Settings') + '" class="w-9 h-9 rounded-lg flex items-center justify-center text-xs cursor-pointer ' + (state.viewMode === 'settings' ? 'bg-blue-600 text-white' : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700') + '">⚙</button>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function updateDrawerVisual() {
+    var drawer = document.getElementById('left-drawer');
+    if (!state.railActive) {
+      drawer.classList.add('hidden');
+      return;
+    }
+    drawer.classList.remove('hidden');
+    drawer.style.transform = state.drawerOpen ? 'translateX(0)' : 'translateX(-100%)';
+    drawer.style.opacity = state.drawerOpen ? '1' : '0';
+    drawer.style.pointerEvents = state.drawerOpen ? 'auto' : 'none';
+  }
+
+  function renderSidebar() {
+    var aside = document.getElementById('left-aside');
+    var drawer = document.getElementById('left-drawer');
+    aside.style.width = (state.railActive ? ICON_RAIL_WIDTH : FULL_SIDEBAR_WIDTH) + 'px';
+
+    if (state.railActive) {
+      aside.innerHTML = renderSidebarRailHtml();
+      drawer.innerHTML = renderSidebarFullHtml(true);
+      var sensor = document.getElementById('left-edge-sensor');
+      if (sensor) {
+        sensor.addEventListener('mouseenter', function () {
+          state.drawerOpen = true;
+          updateDrawerVisual();
+        });
+      }
+      drawer.onmouseleave = function () {
+        state.drawerOpen = false;
+        updateDrawerVisual();
+      };
+    } else {
+      aside.innerHTML = renderSidebarFullHtml(false);
+      drawer.innerHTML = '';
+    }
+    updateDrawerVisual();
+
+    bindSidebarEvents(aside);
+    bindSidebarEvents(drawer);
+    aside.querySelectorAll('[data-scroll-tab]').forEach(function (el) { bindListScrollSync(el, el.getAttribute('data-scroll-tab')); });
+    drawer.querySelectorAll('[data-scroll-tab]').forEach(function (el) { bindListScrollSync(el, el.getAttribute('data-scroll-tab')); });
+  }
+
+  function bindSidebarEvents(root) {
+    root.querySelectorAll('[data-action]').forEach(function (el) {
+      el.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var act = el.getAttribute('data-action');
+        if (act === 'tab') {
+          state.leftTab = el.getAttribute('data-tab');
+          state.viewMode = 'workspace';
+          renderAll();
+        } else if (act === 'view') {
+          var v = el.getAttribute('data-view');
+          state.viewMode = state.viewMode === v ? 'workspace' : v;
+          state.drawerOpen = false;
+          renderAll();
+        } else if (act === 'select-chat') {
+          state.activeChatId = el.getAttribute('data-id');
+          state.viewMode = 'workspace';
+          state.railActive = true;
+          state.drawerOpen = false;
+          renderAll();
+        } else if (act === 'select-tool') {
+          state.activeChatId = 'tool-' + el.getAttribute('data-tool');
+          state.viewMode = 'workspace';
+          state.railActive = true;
+          state.drawerOpen = false;
+          renderAll();
+        } else if (act === 'new-chat') {
+          gasRun('fdCreateChat').then(function (res) {
+            state.chats.unshift(res.chat);
+            state.messages[res.chat.id] = [];
+            state.activeChatId = res.chat.id;
+            state.leftTab = 'chats';
+            state.viewMode = 'workspace';
+            state.drawerOpen = false;
+            renderAll();
+          }).catch(function (err) { showToast(err.message); });
+        } else if (act === 'delete-chat') {
+          var id = el.getAttribute('data-id');
+          gasRun('fdDeleteChat', id).then(function () {
+            state.chats = state.chats.filter(function (c) { return c.id !== id; });
+            delete state.messages[id];
+            if (state.activeChatId === id) {
+              var next = state.chats[0];
+              state.activeChatId = next ? next.id : '';
+            }
+            renderAll();
+          }).catch(function (err) { showToast(err.message); });
+        }
+      });
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Main Area Views
+  // -------------------------------------------------------------------------
+
+  function renderChatPaneHtml() {
+    var chat = state.chats.find(function (c) { return c.id === state.activeChatId; });
+    var msgs = state.messages[state.activeChatId] || [];
+    var isEmpty = msgs.length === 0 && !state.sending;
+    var activeProvider = detectProvider(state.settings ? state.settings.openaiBaseUrl : '');
+    var models = getModelsForProvider(activeProvider, state.settings ? state.settings.availableModels : []);
+    var currentModel = (state.settings && state.settings.openaiModel) || (models[0] && models[0].id) || 'gpt-6-luna';
+    if (!models.some(function (m) { return m.id === currentModel; }) && models[0]) currentModel = models[0].id;
+    var effort = (state.settings && state.settings.reasoningEffort) || 'medium';
+
+    return (
+      '<section class="w-[46%] min-w-[280px] shrink-0 h-full flex flex-col border-r border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">' +
+        '<div class="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2">' +
+          '<h3 class="font-display font-semibold text-xs truncate">' + esc(chat ? chat.title : tr('Чат', 'Chat')) + '</h3>' +
+          '<span class="font-mono text-[11px] text-slate-400">' + msgs.length + '</span>' +
+        '</div>' +
+        '<div id="chat-feed" class="flex-1 min-h-0 px-3 py-3 ' + (isEmpty ? 'flex flex-col overflow-hidden' : 'overflow-y-auto thin-scroll space-y-3') + '">' +
+          (isEmpty
+            ? '<div class="flex-1 min-h-0 flex items-center justify-center text-center px-4"><p class="text-xs text-slate-400 leading-relaxed">' + tr('Задайте вопрос. Ассистент использует настроенную модель и базу знаний.', 'Ask a question. The assistant uses your configured model and knowledge base.') + '</p></div>'
+            : msgs.map(function (m) {
+                var isUser = m.role === 'user';
+                var met = m.metrics;
+                var metHtml = (!isUser && met)
+                  ? '<div class="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-1.5 text-[10px] text-slate-400 font-mono">' +
+                      '<span>' + esc(met.model) + '</span><span>·</span>' +
+                      '<span>' + (met.totalTokens || 0) + ' ' + tr('ток.', 'tok') + '</span><span>·</span>' +
+                      '<span>' + (met.durationSec || 0) + 's</span><span>·</span>' +
+                      '<span class="font-medium text-slate-600 dark:text-slate-300">' + (met.costRub || 0).toFixed(2) + ' ₽</span>' +
+                    '</div>'
+                  : '';
+                return '<div class="flex flex-col ' + (isUser ? 'items-end' : 'items-start') + '">' +
+                  '<div class="max-w-[92%] rounded-xl px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap break-words ' + (isUser ? 'bg-blue-600 text-white' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800') + '">' +
+                    esc(m.content) + metHtml +
+                  '</div>' +
+                '</div>';
+              }).join('') + (state.sending ? '<div class="text-xs text-slate-400 px-1">' + tr('Ассистент думает...', 'Thinking...') + '</div>' : '')
+          ) +
+        '</div>' +
+        '<div class="p-2.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">' +
+          '<div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2 space-y-2">' +
+            '<textarea id="chat-input" rows="2" placeholder="' + tr('Напишите сообщение...', 'Write a message...') + '" class="w-full bg-transparent text-xs outline-none resize-none">' + esc(state.draft) + '</textarea>' +
+            '<div class="flex items-center justify-between gap-2">' +
+              '<div class="flex items-center gap-1.5 min-w-0">' +
+                '<select id="chat-model-select" class="text-[11px] rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 max-w-[160px] outline-none cursor-pointer">' +
+                  models.map(function (m) {
+                    return '<option value="' + esc(m.id) + '" ' + (m.id === currentModel ? 'selected' : '') + '>' + esc(m.label) + '</option>';
+                  }).join('') +
+                '</select>' +
+                '<select id="chat-effort-select" class="text-[11px] rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 outline-none cursor-pointer">' +
+                  ['off','low','medium','high','xhigh'].map(function (lvl) {
+                    return '<option value="' + lvl + '" ' + (lvl === effort ? 'selected' : '') + '>' + lvl + '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+              '<button id="btn-send" ' + (state.sending ? 'disabled' : '') + ' class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-medium cursor-pointer">' + tr('Отправить', 'Send') + '</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</section>'
+    );
+  }
+
+  function renderRightPaneHtml() {
+    var chat = state.chats.find(function (c) { return c.id === state.activeChatId; });
+    var tool = (chat && chat.kind === 'tool') ? chat.toolId : 'general';
+    var inner = '';
+
+    if (tool === 'calendar') {
+      inner =
+        '<div class="space-y-4">' +
+          '<div class="flex items-center justify-between"><h3 class="font-display font-semibold text-sm">' + tr('Google Календарь (7 дней)', 'Google Calendar (7 days)') + '</h3><button id="btn-cal-refresh" class="text-xs px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 cursor-pointer">' + tr('Обновить', 'Refresh') + '</button></div>' +
+          (state.calendarError ? '<div class="text-xs text-red-500">' + esc(state.calendarError) + '</div>' : '') +
+          '<div class="grid gap-2">' +
+            (state.calendarEvents.length ? state.calendarEvents.map(function (ev) {
+              return '<div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs">' +
+                '<div class="font-semibold">' + esc(ev.summary) + '</div>' +
+                '<div class="font-mono text-[11px] text-slate-500 mt-0.5">' + esc(new Date(ev.start).toLocaleString()) + '</div>' +
+              '</div>';
+            }).join('') : '<div class="text-xs text-slate-400">' + tr('Нет ближайших событий.', 'No upcoming events.') + '</div>') +
+          '</div>' +
+          '<div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">' +
+            '<div class="text-xs font-semibold">' + tr('Новое событие', 'New event') + '</div>' +
+            '<input id="cal-title" placeholder="' + tr('Название', 'Title') + '" class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent" />' +
+            '<div class="grid grid-cols-2 gap-2">' +
+              '<input id="cal-start" type="datetime-local" class="px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent" />' +
+              '<input id="cal-end" type="datetime-local" class="px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent" />' +
+            '</div>' +
+            '<button id="btn-cal-create" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium cursor-pointer">' + tr('Создать в календаре', 'Create event') + '</button>' +
+          '</div>' +
+        '</div>';
+    } else if (tool === 'documents') {
+      inner =
+        '<div class="space-y-4">' +
+          '<h3 class="font-display font-semibold text-sm">' + tr('Документы и база знаний', 'Documents & RAG') + '</h3>' +
+          '<div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">' +
+            '<input id="doc-title" placeholder="' + tr('Название документа', 'Document title') + '" class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent" />' +
+            '<input id="doc-url" placeholder="' + tr('Ссылка Google Docs / Sheets / Slides (опционально)', 'Google Docs / Sheets / Slides URL (optional)') + '" class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent" />' +
+            '<textarea id="doc-content" rows="3" placeholder="' + tr('Или вставьте текст...', 'Or paste text...') + '" class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent"></textarea>' +
+            '<button id="btn-doc-add" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium cursor-pointer">' + tr('Добавить', 'Add document') + '</button>' +
+          '</div>' +
+          '<div class="flex gap-2">' +
+            '<input id="rag-query" placeholder="' + tr('Поиск по базе знаний...', 'Search knowledge base...') + '" class="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900" />' +
+            '<button id="btn-rag-search" class="px-3 py-1.5 rounded-lg bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 text-xs cursor-pointer">' + tr('Найти', 'Search') + '</button>' +
+          '</div>' +
+          (state.ragResults.length ? '<div class="space-y-1.5">' + state.ragResults.map(function (h) {
+            return '<div class="p-2.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/30 text-xs"><div class="font-semibold">' + esc(h.sourceTitle) + ' (' + h.score + ')</div><div class="text-slate-600 dark:text-slate-300 mt-0.5">' + esc(h.text.slice(0, 220)) + '</div></div>';
+          }).join('') + '</div>' : '') +
+          '<div class="space-y-2">' +
+            state.documents.map(function (d) {
+              return '<div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-2 text-xs">' +
+                '<div class="min-w-0"><div class="font-semibold truncate">' + esc(d.title) + '</div><div class="text-slate-500 text-[11px] line-clamp-2 mt-0.5">' + esc((d.content || '').slice(0, 140)) + '</div></div>' +
+                '<button data-del-doc="' + esc(d.id) + '" class="text-slate-400 hover:text-red-500 cursor-pointer">×</button>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>';
+    } else if (tool === 'tasks') {
+      inner =
+        '<div class="space-y-4">' +
+          '<div class="flex items-center justify-between"><h3 class="font-display font-semibold text-sm">' + tr('Задачи (Todoist)', 'Tasks (Todoist)') + '</h3><button id="btn-tasks-refresh" class="text-xs px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 cursor-pointer">' + tr('Обновить', 'Refresh') + '</button></div>' +
+          '<div class="flex gap-2">' +
+            '<input id="task-new" placeholder="' + tr('Новая задача...', 'New task...') + '" class="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900" />' +
+            '<button id="btn-task-add" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs cursor-pointer">' + tr('Добавить', 'Add') + '</button>' +
+          '</div>' +
+          '<div class="space-y-2">' +
+            (state.todoistTasks.length ? state.todoistTasks.map(function (t) {
+              return '<div class="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">' +
+                '<span>' + esc(t.content) + '</span>' +
+                '<button data-done-task="' + esc(t.id) + '" class="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[11px] cursor-pointer">✓</button>' +
+              '</div>';
+            }).join('') : '<div class="text-xs text-slate-400">' + tr('Подключите Todoist в Настройках и нажмите «Обновить».', 'Connect Todoist in Settings and click Refresh.') + '</div>') +
+          '</div>' +
+        '</div>';
+    } else if (tool === 'meetings') {
+      inner =
+        '<div class="space-y-4">' +
+          '<h3 class="font-display font-semibold text-sm">' + tr('Встречи', 'Meetings') + '</h3>' +
+          '<div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">' +
+            '<input id="mtg-title" placeholder="' + tr('Название встречи', 'Meeting title') + '" class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent" />' +
+            '<textarea id="mtg-text" rows="4" placeholder="' + tr('Вставьте расшифровку...', 'Paste transcript...') + '" class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent"></textarea>' +
+            '<button id="btn-mtg-add" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs cursor-pointer">' + tr('Сохранить встречу', 'Save meeting') + '</button>' +
+          '</div>' +
+          '<div class="space-y-2">' +
+            state.meetings.map(function (m) {
+              return '<div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs flex justify-between gap-2">' +
+                '<div><div class="font-semibold">' + esc(m.title) + '</div><div class="text-slate-500 mt-1">' + esc(m.summary) + '</div></div>' +
+                '<button data-del-mtg="' + esc(m.id) + '" class="text-slate-400 hover:text-red-500 cursor-pointer">×</button>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>';
+    } else if (tool === 'telegram') {
+      var tgMsgs = state.selectedTgChatId ? (state.telegramMessages[String(state.selectedTgChatId)] || []) : [];
+      inner =
+        '<div class="space-y-4">' +
+          '<div class="flex items-center justify-between"><h3 class="font-display font-semibold text-sm">Telegram</h3><button id="btn-tg-sync" class="text-xs px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 cursor-pointer">' + tr('Синхронизировать', 'Sync') + '</button></div>' +
+          '<div class="flex flex-wrap gap-1.5">' +
+            state.telegramGroups.map(function (g) {
+              var active = state.selectedTgChatId === g.chatId;
+              return '<button data-tg-group="' + esc(g.chatId) + '" class="px-2.5 py-1 rounded-lg text-xs border cursor-pointer ' + (active ? 'bg-blue-600 text-white border-blue-600' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700') + '">' + esc(g.title) + '</button>';
+            }).join('') +
+          '</div>' +
+          (state.selectedTgChatId ? '<div class="space-y-1.5">' + tgMsgs.map(function (m) {
+            return '<div class="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs"><b>' + esc(m.senderName) + ':</b> ' + esc(m.text) + '</div>';
+          }).join('') + '<div class="flex gap-2 pt-2"><input id="tg-text" placeholder="' + tr('Сообщение в группу...', 'Message to group...') + '" class="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900" /><button id="btn-tg-send" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs cursor-pointer">' + tr('Отправить', 'Send') + '</button></div></div>' : '<div class="text-xs text-slate-400">' + tr('Выберите группу после синхронизации.', 'Select a group after syncing.') + '</div>') +
+        '</div>';
+    } else {
+      inner =
+        '<div class="space-y-3 text-xs">' +
+          '<h3 class="font-display font-semibold text-sm">' + tr('Обзор FocusDesk', 'FocusDesk Overview') + '</h3>' +
+          '<div class="grid grid-cols-2 gap-2.5">' +
+            '<div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-slate-400">' + tr('Документы', 'Documents') + '</div><div class="font-mono text-lg font-semibold mt-0.5">' + state.documents.length + '</div></div>' +
+            '<div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-slate-400">' + tr('События (7д)', 'Events (7d)') + '</div><div class="font-mono text-lg font-semibold mt-0.5">' + state.calendarEvents.length + '</div></div>' +
+            '<div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-slate-400">' + tr('Встречи', 'Meetings') + '</div><div class="font-mono text-lg font-semibold mt-0.5">' + state.meetings.length + '</div></div>' +
+            '<div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-slate-400">' + tr('Записей в логе', 'Audit logs') + '</div><div class="font-mono text-lg font-semibold mt-0.5">' + state.logs.length + '</div></div>' +
+          '</div>' +
+          '<p class="text-slate-500 leading-relaxed">' + tr('Выберите раздел во вкладке «Инструменты» слева, откройте «Настройки» для подключения провайдеров или «Админ» для просмотра расхода токенов и стоимости.', 'Pick a section under Tools on the left, open Settings to connect providers, or Admin to review token usage and cost.') + '</p>' +
+        '</div>';
+    }
+
+    return '<div class="flex-1 min-w-0 h-full overflow-y-auto thin-scroll p-4 sm:p-5 bg-slate-50 dark:bg-slate-950">' + inner + '</div>';
+  }
+
+  function renderAdminHtml() {
+    var totalRub = state.logs.reduce(function (s, l) { return s + Number(l.costRub || 0); }, 0);
+    var totalTok = state.logs.reduce(function (s, l) { return s + Number(l.totalTokens || 0); }, 0);
+    return (
+      '<div class="flex-1 h-full overflow-y-auto thin-scroll p-5 bg-slate-50 dark:bg-slate-950">' +
+        '<div class="max-w-5xl mx-auto space-y-4">' +
+          '<div class="flex items-center justify-between gap-2">' +
+            '<div><h2 class="font-display font-semibold text-lg">' + tr('Админ-панель и логи', 'Admin & Audit Logs') + '</h2><p class="text-xs text-slate-500">' + tr('Всего токенов: ', 'Total tokens: ') + '<span class="font-mono">' + totalTok + '</span> · ' + tr('Стоимость: ', 'Cost: ') + '<span class="font-mono">' + totalRub.toFixed(2) + ' ₽</span></p></div>' +
+            '<div class="flex gap-2"><button id="btn-logs-clear" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs cursor-pointer">' + tr('Очистить', 'Clear') + '</button><button data-action-back class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs cursor-pointer">' + tr('Назад', 'Back') + '</button></div>' +
+          '</div>' +
+          '<div class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-x-auto">' +
+            '<table class="w-full text-xs text-left">' +
+              '<thead class="border-b border-slate-200 dark:border-slate-800 text-slate-500"><tr><th class="p-2.5">' + tr('Время', 'Time') + '</th><th class="p-2.5">' + tr('Раздел', 'Module') + '</th><th class="p-2.5">' + tr('Действие', 'Action') + '</th><th class="p-2.5">' + tr('Модель', 'Model') + '</th><th class="p-2.5 text-right">' + tr('Токены', 'Tokens') + '</th><th class="p-2.5 text-right">RUB</th></tr></thead>' +
+              '<tbody>' + (state.logs.length ? state.logs.map(function (l) {
+                return '<tr class="border-b border-slate-100 dark:border-slate-800/70"><td class="p-2.5 font-mono text-[11px] whitespace-nowrap">' + esc(new Date(l.timestamp).toLocaleString()) + '</td><td class="p-2.5">' + esc(l.module) + '</td><td class="p-2.5">' + esc(l.actionType + ': ' + l.decisionSummary) + '</td><td class="p-2.5 font-mono">' + esc(l.model || '-') + '</td><td class="p-2.5 text-right font-mono">' + (l.totalTokens || 0) + '</td><td class="p-2.5 text-right font-mono">' + Number(l.costRub || 0).toFixed(2) + ' ₽</td></tr>';
+              }).join('') : '<tr><td colspan="6" class="p-4 text-center text-slate-400">' + tr('Логов пока нет', 'No logs yet') + '</td></tr>') + '</tbody>' +
+            '</table>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function renderSettingsHtml() {
+    var s = state.settings || {};
+    var cs = state.collapsedSections;
+    var activeCallModel = s.callModel || 'gemini-4-live';
+    var activeCallMeta = CALL_MODELS.find(function (m) { return m.id === activeCallModel; }) || CALL_MODELS[0];
+    var callDraft = state.callDrafts[activeCallModel];
+    var callCfg = (s.callConfigs && s.callConfigs[activeCallModel]) || { hasApiKey: false };
+    var echoModels = getModelsForProvider(state.draftProvider, detectProvider(s.openaiBaseUrl) === state.draftProvider ? s.availableModels : []);
+    var lightEcho = echoModels.filter(function (m) { return m.light; });
+    var echoList = lightEcho.length > 0 ? lightEcho : echoModels;
+    if (!echoList.some(function (m) { return m.id === state.draftCheckModel; }) && echoList[0]) {
+      state.draftCheckModel = echoList[0].id;
+    }
+
+    function secHeader(key, title, summary) {
+      return '<button data-toggle="' + key + '" class="w-full flex items-center justify-between gap-2 text-left cursor-pointer">' +
+        '<span class="text-xs font-semibold">' + esc(title) + '</span>' +
+        '<span class="text-[11px] text-slate-400 flex items-center gap-1.5"><span>' + esc(summary || '') + '</span><span>' + (cs[key] ? '▾' : '▴') + '</span></span>' +
+      '</button>';
+    }
+
+    return (
+      '<div class="flex-1 h-full overflow-y-auto thin-scroll p-5 bg-slate-50 dark:bg-slate-950">' +
+        '<div class="max-w-3xl mx-auto space-y-4">' +
+          '<div class="flex items-center justify-between"><h2 class="font-display font-semibold text-lg">' + tr('Настройки', 'Settings') + '</h2><button data-action-back class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs cursor-pointer">' + tr('Назад', 'Back') + '</button></div>' +
+
+          // Global Block 1: Доступы (collapsed by default)
+          '<div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">' +
+            secHeader('credentials', tr('Доступы и подключения', 'Access & Credentials'), '') +
+            (!cs.credentials ? (
+              '<div class="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">' +
+                // OpenAI / LLM sub-block
+                '<div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">' +
+                  secHeader('openai', 'API / LLM', s.openaiVerified ? 'OK' : tr('Не проверено', 'Unverified')) +
+                  (!cs.openai ? (
+                    '<div class="space-y-2.5 pt-2">' +
+                      '<label class="block text-[11px] font-medium">' + tr('Провайдер', 'Provider') + '</label>' +
+                      '<select id="set-provider" class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">' +
+                        API_PROVIDERS.map(function (p) { return '<option value="' + p.id + '" ' + (state.draftProvider === p.id ? 'selected' : '') + '>' + esc(p.label) + '</option>'; }).join('') +
+                      '</select>' +
+                      '<label class="block text-[11px] font-medium">Base URL</label>' +
+                      '<input id="set-base-url" type="text" value="' + esc(state.draftBaseUrl) + '" class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono" />' +
+                      '<label class="block text-[11px] font-medium">' + tr('API-токен', 'API Token') + '</label>' +
+                      '<input id="set-api-key" type="password" placeholder="' + (s.hasOpenaiKey ? '••••••••••••' : tr('Введите токен...', 'Enter token...')) + '" class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono" />' +
+                      '<label class="block text-[11px] font-medium">' + tr('Модель для проверки токена', 'Token check model') + '</label>' +
+                      '<select id="set-check-model" class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">' +
+                        echoList.map(function (m) { return '<option value="' + esc(m.id) + '" ' + (m.id === state.draftCheckModel ? 'selected' : '') + '>' + esc(m.label) + '</option>'; }).join('') +
+                      '</select>' +
+                      '<div class="flex gap-2">' +
+                        '<button id="btn-oa-save" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs cursor-pointer">' + tr('Сохранить', 'Save') + '</button>' +
+                        '<button id="btn-oa-verify" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs cursor-pointer">' + tr('Проверить', 'Verify') + '</button>' +
+                      '</div>' +
+                      (s.openaiVerifyMessage ? '<div class="text-[11px] ' + (s.openaiVerified ? 'text-emerald-600' : 'text-red-500') + '">' + esc(s.openaiVerifyMessage) + '</div>' : '') +
+                    '</div>'
+                  ) : '') +
+                '</div>' +
+
+                // Todoist sub-block
+                '<div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">' +
+                  secHeader('todoist', 'Todoist', s.todoistVerified ? 'OK' : '') +
+                  (!cs.todoist ? (
+                    '<div class="space-y-2 pt-2">' +
+                      '<input id="set-todoist-token" type="password" placeholder="' + (s.hasTodoistToken ? '••••••••••••' : tr('Токен Todoist...', 'Todoist token...')) + '" class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono" />' +
+                      '<div class="flex gap-2"><button id="btn-td-save" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs cursor-pointer">' + tr('Сохранить', 'Save') + '</button><button id="btn-td-verify" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs cursor-pointer">' + tr('Проверить', 'Verify') + '</button></div>' +
+                      (s.todoistVerifyMessage ? '<div class="text-[11px] text-slate-500">' + esc(s.todoistVerifyMessage) + '</div>' : '') +
+                    '</div>'
+                  ) : '') +
+                '</div>' +
+
+                // Telegram sub-block
+                '<div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">' +
+                  secHeader('telegram', 'Telegram Bot', s.telegramBotUsername ? '@' + s.telegramBotUsername : '') +
+                  (!cs.telegram ? (
+                    '<div class="space-y-2 pt-2">' +
+                      '<input id="set-tg-token" type="password" placeholder="' + (s.hasTelegramToken ? '••••••••••••' : tr('Токен Telegram-бота...', 'Telegram bot token...')) + '" class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono" />' +
+                      '<div class="flex gap-2"><button id="btn-tg-save" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs cursor-pointer">' + tr('Сохранить', 'Save') + '</button><button id="btn-tg-verify" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs cursor-pointer">' + tr('Проверить', 'Verify') + '</button></div>' +
+                      (s.telegramVerifyMessage ? '<div class="text-[11px] text-slate-500">' + esc(s.telegramVerifyMessage) + '</div>' : '') +
+                    '</div>'
+                  ) : '') +
+                '</div>' +
+
+                // Google Calendar sub-block
+                '<div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">' +
+                  secHeader('google', 'Google Calendar', tr('Подключён (Apps Script)', 'Connected (Apps Script)')) +
+                  (!cs.google ? (
+                    '<div class="space-y-2 pt-2 text-[11px] text-slate-500 leading-relaxed">' +
+                      '<div>' + tr('В среде Google Apps Script календарь подключается напрямую через встроенный CalendarApp вашего аккаунта.', 'In Google Apps Script, your calendar connects natively via CalendarApp.') + '</div>' +
+                      '<label class="block font-medium text-slate-700 dark:text-slate-300">' + tr('Callback URL (опционально, добавляется в Authorized redirect URIs Google Cloud Console)', 'Callback URL (optional, add under Authorized redirect URIs in Google Cloud Console)') + '</label>' +
+                      '<input readonly value="' + esc(s.effectiveCallbackUrl || '') + '" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 font-mono text-[11px]" />' +
+                    '</div>'
+                  ) : '') +
+                '</div>' +
+              '</div>'
+            ) : '') +
+          '</div>' +
+
+          // Global Block 2: Модели (collapsed by default)
+          '<div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">' +
+            secHeader('integrations', tr('Параметры моделей', 'Model Settings'), '') +
+            (!cs.integrations ? (
+              '<div class="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">' +
+                // STT sub-block
+                '<div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">' +
+                  secHeader('stt', tr('Распознавание речи (STT)', 'Speech recognition (STT)'), s.sttProvider === 'openai_whisper' ? 'OpenAI GPT-Transcribe' : 'NVIDIA Nemotron') +
+                  (!cs.stt ? (
+                    '<div class="space-y-2.5 pt-2">' +
+                      '<div class="grid grid-cols-2 gap-2">' +
+                        '<button data-stt-prov="nemotron" class="p-2.5 rounded-xl border text-left text-xs cursor-pointer ' + (s.sttProvider !== 'openai_whisper' ? 'border-blue-500 bg-blue-50/60 dark:bg-blue-950/30' : 'border-slate-200 dark:border-slate-700') + '"><div class="font-semibold">NVIDIA Nemotron</div><div class="text-[10px] text-slate-500">' + tr('Локальная модель', 'Local model') + '</div></button>' +
+                        '<button data-stt-prov="openai_whisper" class="p-2.5 rounded-xl border text-left text-xs cursor-pointer ' + (s.sttProvider === 'openai_whisper' ? 'border-blue-500 bg-blue-50/60 dark:bg-blue-950/30' : 'border-slate-200 dark:border-slate-700') + '"><div class="font-semibold">OpenAI GPT-Transcribe</div><div class="text-[10px] text-slate-500">' + tr('Облачное STT', 'Cloud STT') + '</div></button>' +
+                      '</div>' +
+                      (s.sttProvider === 'openai_whisper' ? (
+                        '<div class="space-y-2">' +
+                          '<label class="block text-[11px] font-medium">Base URL</label>' +
+                          '<select id="stt-mode" class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">' +
+                            '<option value="default" ' + (state.sttDraft.endpointMode === 'default' ? 'selected' : '') + '>' + tr('По умолчанию', 'Default') + '</option>' +
+                            '<option value="provider" ' + (state.sttDraft.endpointMode === 'provider' ? 'selected' : '') + '>OpenAI</option>' +
+                            '<option value="custom" ' + (state.sttDraft.endpointMode === 'custom' ? 'selected' : '') + '>' + tr('Кастомный', 'Custom') + '</option>' +
+                          '</select>' +
+                          '<input id="stt-url" ' + (state.sttDraft.endpointMode !== 'custom' ? 'disabled' : '') + ' value="' + esc(state.sttDraft.endpointMode === 'default' ? (s.openaiBaseUrl || '') : state.sttDraft.endpointMode === 'provider' ? 'https://api.openai.com/v1' : state.sttDraft.baseUrl) + '" class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono disabled:opacity-60" />' +
+                          (state.sttDraft.endpointMode !== 'default'
+                            ? '<input id="stt-token" type="password" value="' + esc(state.sttDraft.token) + '" placeholder="' + (s.hasSttOpenaiKey ? '••••••••••••' : tr('Отдельный токен STT...', 'Dedicated STT token...')) + '" class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono" />'
+                            : '') +
+                          '<div class="flex gap-2"><button id="btn-stt-save" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs cursor-pointer">' + tr('Сохранить', 'Save') + '</button><button id="btn-stt-verify" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs cursor-pointer">' + tr('Проверить', 'Verify') + '</button></div>' +
+                          '<p class="text-[10px] text-slate-500">' + (state.sttDraft.endpointMode === 'default' ? tr('Используется общий Base URL и основной API-токен.', 'Uses shared Base URL and main API token.') : tr('В этом режиме нужен отдельный токен — общий токен не используется.', 'A dedicated token is required — shared token is not used.')) + '</p>' +
+                          (state.sttDraft.statusText ? '<div class="text-[11px] ' + (state.sttDraft.statusOk === true ? 'text-emerald-600' : state.sttDraft.statusOk === false ? 'text-red-500' : 'text-slate-500') + '">' + esc(state.sttDraft.statusText) + '</div>' : '') +
+                        '</div>'
+                      ) : '') +
+                    '</div>'
+                  ) : '') +
+                '</div>' +
+
+                // Call model sub-block (INDEPENDENT per-model settings)
+                '<div class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5">' +
+                  secHeader('call', tr('Модель для звонка', 'Call model'), activeCallMeta.label) +
+                  (!cs.call ? (
+                    '<div class="space-y-2.5 pt-2">' +
+                      '<div class="grid grid-cols-2 gap-2">' +
+                        CALL_MODELS.map(function (cm) {
+                          var sel = cm.id === activeCallModel;
+                          return '<button data-call-model="' + cm.id + '" class="p-2.5 rounded-xl border text-left text-xs cursor-pointer ' + (sel ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/30' : 'border-slate-200 dark:border-slate-700') + '"><div class="font-semibold">' + esc(cm.label) + '</div><div class="text-[10px] text-slate-500">' + esc(cm.providerLabel) + '</div></button>';
+                        }).join('') +
+                      '</div>' +
+                      '<div class="space-y-2">' +
+                        '<label class="block text-[11px] font-medium">Base URL (' + esc(activeCallMeta.label) + ')</label>' +
+                        '<select id="call-mode" class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">' +
+                          '<option value="default" ' + (callDraft.endpointMode === 'default' ? 'selected' : '') + '>' + tr('По умолчанию', 'Default') + '</option>' +
+                          '<option value="provider" ' + (callDraft.endpointMode === 'provider' ? 'selected' : '') + '>' + esc(activeCallMeta.providerLabel) + '</option>' +
+                          '<option value="custom" ' + (callDraft.endpointMode === 'custom' ? 'selected' : '') + '>' + tr('Кастомный', 'Custom') + '</option>' +
+                        '</select>' +
+                        '<input id="call-url" ' + (callDraft.endpointMode !== 'custom' ? 'disabled' : '') + ' value="' + esc(callDraft.endpointMode === 'default' ? (s.openaiBaseUrl || '') : callDraft.endpointMode === 'provider' ? activeCallMeta.officialUrl : callDraft.baseUrl) + '" class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono disabled:opacity-60" />' +
+                        (callDraft.endpointMode !== 'default'
+                          ? '<div class="flex items-center gap-2"><input id="call-token" type="password" value="' + esc(callDraft.token) + '" placeholder="' + (callCfg.hasApiKey ? '••••••••••••' : tr('Отдельный токен звонка...', 'Dedicated call token...')) + '" class="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono" />' + (callCfg.hasApiKey ? '<button id="btn-call-clear" class="text-[11px] text-red-500 cursor-pointer">' + tr('Удалить', 'Clear') + '</button>' : '') + '</div>'
+                          : '') +
+                        '<div class="flex gap-2"><button id="btn-call-save" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs cursor-pointer">' + tr('Сохранить', 'Save') + '</button><button id="btn-call-verify" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs cursor-pointer">' + tr('Проверить', 'Verify') + '</button></div>' +
+                        '<p class="text-[10px] text-slate-500">' + (callDraft.endpointMode === 'default' ? tr('Используется общий Base URL и основной API-токен.', 'Uses shared Base URL and main API token.') : tr('Отдельные настройки для ', 'Separate settings for ') + activeCallMeta.label + tr('. Общий токен не используется.', '. Shared token is not used.')) + '</p>' +
+                        (callDraft.statusText ? '<div class="text-[11px] ' + (callDraft.statusOk === true ? 'text-emerald-600' : callDraft.statusOk === false ? 'text-red-500' : 'text-slate-500') + '">' + esc(callDraft.statusText) + '</div>' : '') +
+                      '</div>' +
+                    '</div>'
+                  ) : '') +
+                '</div>' +
+              '</div>'
+            ) : '') +
+          '</div>' +
+
+          // Centered summary bar below both global settings blocks
+          '<div class="max-w-3xl mx-auto mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">' +
+            '<div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center"><div class="text-slate-500">' + tr('Конвертация цен', 'Currency conversion') + '</div><div class="font-mono font-semibold mt-1">1 USD = 80.00 RUB</div></div>' +
+            '<div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center"><div class="text-slate-500">' + tr('Активная речь (STT)', 'Active speech (STT)') + '</div><div class="font-mono font-semibold mt-1">' + (s.sttProvider === 'openai_whisper' ? 'OpenAI GPT-Transcribe' : 'NVIDIA Nemotron') + '</div></div>' +
+            '<div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center"><div class="text-slate-500">' + tr('Модель звонка', 'Call model') + '</div><div class="font-mono font-semibold mt-1">' + esc(activeCallMeta.label) + '</div></div>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function renderMainArea() {
+    var el = document.getElementById('main-area');
+    if (state.viewMode === 'admin') {
+      el.innerHTML = renderAdminHtml();
+    } else if (state.viewMode === 'settings') {
+      el.innerHTML = renderSettingsHtml();
+    } else {
+      el.innerHTML = renderChatPaneHtml() + renderRightPaneHtml();
+    }
+    bindMainEvents();
+    var feed = document.getElementById('chat-feed');
+    if (feed && (state.messages[state.activeChatId] || []).length > 0) {
+      feed.scrollTop = feed.scrollHeight;
+    }
+  }
+
+  function bindMainEvents() {
+    document.querySelectorAll('[data-action-back]').forEach(function (b) {
+      b.onclick = function () { state.viewMode = 'workspace'; renderAll(); };
+    });
+
+    // Chat send
+    var input = document.getElementById('chat-input');
+    var sendBtn = document.getElementById('btn-send');
+    if (input) {
+      input.oninput = function () { state.draft = input.value; };
+      input.onkeydown = function (e) {
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(); }
+      };
+    }
+    if (sendBtn) sendBtn.onclick = doSend;
+
+    var mSel = document.getElementById('chat-model-select');
+    if (mSel) mSel.onchange = function () {
+      gasRun('fdSaveModelPreferences', { openaiModel: mSel.value }).then(function (r) { applySettingsToDrafts(r.settings); renderAll(); });
+    };
+    var eSel = document.getElementById('chat-effort-select');
+    if (eSel) eSel.onchange = function () {
+      gasRun('fdSaveModelPreferences', { reasoningEffort: eSel.value }).then(function (r) { applySettingsToDrafts(r.settings); });
+    };
+
+    // Calendar
+    var calRef = document.getElementById('btn-cal-refresh');
+    if (calRef) calRef.onclick = function () {
+      gasRun('fdGetCalendarEvents').then(function (r) { state.calendarEvents = r.events || []; state.calendarError = r.error || ''; renderMainArea(); });
+    };
+    var calCreate = document.getElementById('btn-cal-create');
+    if (calCreate) calCreate.onclick = function () {
+      gasRun('fdCreateCalendarEvent', {
+        summary: document.getElementById('cal-title').value,
+        start: document.getElementById('cal-start').value,
+        end: document.getElementById('cal-end').value,
+      }).then(function (r) { state.calendarEvents = r.events || []; showToast(tr('Событие создано', 'Event created')); renderMainArea(); }).catch(function (e) { showToast(e.message); });
+    };
+
+    // Docs & RAG
+    var docAdd = document.getElementById('btn-doc-add');
+    if (docAdd) docAdd.onclick = function () {
+      gasRun('fdAddDocument', {
+        title: document.getElementById('doc-title').value,
+        sourceUrl: document.getElementById('doc-url').value,
+        content: document.getElementById('doc-content').value,
+      }).then(function (r) { state.documents = r.documents || []; showToast(tr('Документ добавлен', 'Document added')); renderMainArea(); }).catch(function (e) { showToast(e.message); });
+    };
+    var ragBtn = document.getElementById('btn-rag-search');
+    if (ragBtn) ragBtn.onclick = function () {
+      gasRun('fdSearchKnowledge', document.getElementById('rag-query').value).then(function (r) { state.ragResults = r.hits || []; renderMainArea(); });
+    };
+    document.querySelectorAll('[data-del-doc]').forEach(function (b) {
+      b.onclick = function () { gasRun('fdDeleteDocument', b.getAttribute('data-del-doc')).then(function (r) { state.documents = r.documents || []; renderMainArea(); }); };
+    });
+
+    // Tasks
+    var tRef = document.getElementById('btn-tasks-refresh');
+    if (tRef) tRef.onclick = function () {
+      gasRun('fdGetTodoistTasks').then(function (r) { state.todoistTasks = r.tasks || []; state.todoistConnected = r.connected; renderMainArea(); }).catch(function (e) { showToast(e.message); });
+    };
+    var tAdd = document.getElementById('btn-task-add');
+    if (tAdd) tAdd.onclick = function () {
+      gasRun('fdCreateTodoistTask', { content: document.getElementById('task-new').value }).then(function (r) { state.todoistTasks = r.tasks || []; renderMainArea(); }).catch(function (e) { showToast(e.message); });
+    };
+    document.querySelectorAll('[data-done-task]').forEach(function (b) {
+      b.onclick = function () { gasRun('fdCompleteTodoistTask', b.getAttribute('data-done-task')).then(function (r) { state.todoistTasks = r.tasks || []; renderMainArea(); }); };
+    });
+
+    // Meetings
+    var mAdd = document.getElementById('btn-mtg-add');
+    if (mAdd) mAdd.onclick = function () {
+      gasRun('fdAddMeeting', { title: document.getElementById('mtg-title').value, transcript: document.getElementById('mtg-text').value }).then(function (r) { state.meetings = r.meetings || []; renderMainArea(); }).catch(function (e) { showToast(e.message); });
+    };
+    document.querySelectorAll('[data-del-mtg]').forEach(function (b) {
+      b.onclick = function () { gasRun('fdDeleteMeeting', b.getAttribute('data-del-mtg')).then(function (r) { state.meetings = r.meetings || []; renderMainArea(); }); };
+    });
+
+    // Telegram
+    var tgSync = document.getElementById('btn-tg-sync');
+    if (tgSync) tgSync.onclick = function () {
+      gasRun('fdSyncTelegramUpdates').then(function (r) { state.telegramGroups = r.groups || []; state.telegramMessages = r.messages || {}; if (!state.selectedTgChatId && state.telegramGroups[0]) state.selectedTgChatId = state.telegramGroups[0].chatId; renderMainArea(); }).catch(function (e) { showToast(e.message); });
+    };
+    document.querySelectorAll('[data-tg-group]').forEach(function (b) {
+      b.onclick = function () { state.selectedTgChatId = Number(b.getAttribute('data-tg-group')); renderMainArea(); };
+    });
+    var tgSend = document.getElementById('btn-tg-send');
+    if (tgSend) tgSend.onclick = function () {
+      var txt = document.getElementById('tg-text').value;
+      gasRun('fdSendTelegramMessage', state.selectedTgChatId, txt).then(function () { showToast(tr('Отправлено', 'Sent')); document.getElementById('tg-text').value = ''; }).catch(function (e) { showToast(e.message); });
+    };
+
+    // Logs
+    var lc = document.getElementById('btn-logs-clear');
+    if (lc) lc.onclick = function () { gasRun('fdClearLogs').then(function (r) { state.logs = r.logs || []; renderMainArea(); }); };
+
+    // Settings toggles
+    document.querySelectorAll('[data-toggle]').forEach(function (b) {
+      b.onclick = function () {
+        var k = b.getAttribute('data-toggle');
+        state.collapsedSections[k] = !state.collapsedSections[k];
+        renderMainArea();
+      };
+    });
+
+    var sp = document.getElementById('set-provider');
+    if (sp) sp.onchange = function () {
+      state.draftProvider = sp.value;
+      var preset = API_PROVIDERS.find(function (p) { return p.id === sp.value; });
+      if (preset && preset.baseUrl) state.draftBaseUrl = preset.baseUrl;
+      var first = getModelsForProvider(sp.value, [])[0];
+      if (first) state.draftCheckModel = first.id;
+      renderMainArea();
+    };
+    var sbu = document.getElementById('set-base-url');
+    if (sbu) sbu.oninput = function () { state.draftBaseUrl = sbu.value; state.draftProvider = detectProvider(sbu.value); };
+    var scm = document.getElementById('set-check-model');
+    if (scm) scm.onchange = function () { state.draftCheckModel = scm.value; };
+    var oaSave = document.getElementById('btn-oa-save');
+    if (oaSave) oaSave.onclick = function () {
+      gasRun('fdSaveOpenAi', {
+        openaiBaseUrl: state.draftBaseUrl,
+        apiKey: document.getElementById('set-api-key').value,
+        openaiCheckModel: state.draftCheckModel,
+      }).then(function (r) { applySettingsToDrafts(r.settings); showToast(tr('Сохранено', 'Saved')); renderMainArea(); }).catch(function (e) { showToast(e.message); });
+    };
+    var oaVer = document.getElementById('btn-oa-verify');
+    if (oaVer) oaVer.onclick = function () {
+      gasRun('fdVerifyOpenAi', {
+        openaiBaseUrl: state.draftBaseUrl,
+        apiKey: document.getElementById('set-api-key').value,
+        checkModel: state.draftCheckModel,
+      }).then(function (r) { applySettingsToDrafts(r.settings); showToast(r.message); renderMainArea(); }).catch(function (e) { showToast(e.message); });
+    };
+
+    var tdSave = document.getElementById('btn-td-save');
+    if (tdSave) tdSave.onclick = function () { gasRun('fdSaveTodoist', { token: document.getElementById('set-todoist-token').value }).then(function (r) { applySettingsToDrafts(r.settings); renderMainArea(); }); };
+    var tdVer = document.getElementById('btn-td-verify');
+    if (tdVer) tdVer.onclick = function () { gasRun('fdVerifyTodoist', { token: document.getElementById('set-todoist-token').value }).then(function (r) { applySettingsToDrafts(r.settings); showToast(r.message); renderMainArea(); }); };
+
+    var tgSave = document.getElementById('btn-tg-save');
+    if (tgSave) tgSave.onclick = function () { gasRun('fdSaveTelegram', { token: document.getElementById('set-tg-token').value }).then(function (r) { applySettingsToDrafts(r.settings); renderMainArea(); }); };
+    var tgVer = document.getElementById('btn-tg-verify');
+    if (tgVer) tgVer.onclick = function () { gasRun('fdVerifyTelegram', { token: document.getElementById('set-tg-token').value }).then(function (r) { applySettingsToDrafts(r.settings); showToast(r.message); renderMainArea(); }); };
+
+    // STT
+    document.querySelectorAll('[data-stt-prov]').forEach(function (b) {
+      b.onclick = function () { gasRun('fdSaveStt', { sttProvider: b.getAttribute('data-stt-prov') }).then(function (r) { applySettingsToDrafts(r.settings); renderMainArea(); }); };
+    });
+    var sttMode = document.getElementById('stt-mode');
+    if (sttMode) sttMode.onchange = function () { state.sttDraft.endpointMode = sttMode.value; renderMainArea(); };
+    var sttUrl = document.getElementById('stt-url');
+    if (sttUrl) sttUrl.oninput = function () { state.sttDraft.baseUrl = sttUrl.value; };
+    var sttTok = document.getElementById('stt-token');
+    if (sttTok) sttTok.oninput = function () { state.sttDraft.token = sttTok.value; };
+    var sttSave = document.getElementById('btn-stt-save');
+    if (sttSave) sttSave.onclick = function () {
+      gasRun('fdSaveStt', { sttEndpointMode: state.sttDraft.endpointMode, sttBaseUrl: state.sttDraft.baseUrl, sttApiKey: state.sttDraft.token }).then(function (r) { state.sttDraft.token = ''; applySettingsToDrafts(r.settings); showToast(tr('Сохранено', 'Saved')); renderMainArea(); }).catch(function (e) { showToast(e.message); });
+    };
+    var sttVer = document.getElementById('btn-stt-verify');
+    if (sttVer) sttVer.onclick = function () {
+      gasRun('fdVerifyStt', { sttEndpointMode: state.sttDraft.endpointMode, sttBaseUrl: state.sttDraft.baseUrl, sttApiKey: state.sttDraft.token }).then(function (r) { if (r.ok) state.sttDraft.token = ''; applySettingsToDrafts(r.settings); showToast(r.message); renderMainArea(); }).catch(function (e) { showToast(e.message); });
+    };
+
+    // Call model (per-model isolated settings)
+    document.querySelectorAll('[data-call-model]').forEach(function (b) {
+      b.onclick = function () {
+        var next = b.getAttribute('data-call-model');
+        state.settings.callModel = next;
+        renderMainArea();
+        gasRun('fdSaveCall', { callModel: next }).then(function (r) {
+          state.settings = r.settings;
+        });
+      };
+    });
+    var cmSel = document.getElementById('call-mode');
+    if (cmSel) cmSel.onchange = function () { state.callDrafts[state.settings.callModel].endpointMode = cmSel.value; renderMainArea(); };
+    var cUrl = document.getElementById('call-url');
+    if (cUrl) cUrl.oninput = function () { state.callDrafts[state.settings.callModel].baseUrl = cUrl.value; };
+    var cTok = document.getElementById('call-token');
+    if (cTok) cTok.oninput = function () { state.callDrafts[state.settings.callModel].token = cTok.value; };
+    var cClear = document.getElementById('btn-call-clear');
+    if (cClear) cClear.onclick = function () {
+      var target = state.settings.callModel;
+      gasRun('fdSaveCall', { callModel: target, clearCallApiKey: true }).then(function (r) { state.callDrafts[target].token = ''; applySettingsToDrafts(r.settings); renderMainArea(); });
+    };
+    var cSave = document.getElementById('btn-call-save');
+    if (cSave) cSave.onclick = function () {
+      var target = state.settings.callModel;
+      var d = state.callDrafts[target];
+      gasRun('fdSaveCall', { callModel: target, callEndpointMode: d.endpointMode, callBaseUrl: d.endpointMode === 'custom' ? d.baseUrl : undefined, callApiKey: d.endpointMode !== 'default' ? d.token : undefined }).then(function (r) {
+        d.token = '';
+        state.settings = r.settings;
+        var cfg = r.settings.callConfigs[target];
+        d.statusOk = null; d.statusText = tr('Сохранено для ', 'Saved for ') + target;
+        d.baseUrl = cfg.baseUrl; d.endpointMode = cfg.endpointMode;
+        showToast(tr('Сохранено', 'Saved'));
+        renderMainArea();
+      }).catch(function (e) { showToast(e.message); });
+    };
+    var cVer = document.getElementById('btn-call-verify');
+    if (cVer) cVer.onclick = function () {
+      var target = state.settings.callModel;
+      var d = state.callDrafts[target];
+      gasRun('fdVerifyCall', { callModel: target, callEndpointMode: d.endpointMode, callBaseUrl: d.endpointMode === 'custom' ? d.baseUrl : undefined, callApiKey: d.endpointMode !== 'default' ? d.token : undefined }).then(function (r) {
+        if (r.ok) d.token = '';
+        state.settings = r.settings;
+        d.statusOk = r.ok; d.statusText = r.message;
+        showToast(r.message);
+        renderMainArea();
+      }).catch(function (e) { showToast(e.message); });
+    };
+  }
+
+  function doSend() {
+    var txt = state.draft.trim();
+    if (!txt || state.sending || !state.activeChatId) return;
+    state.draft = '';
+    state.sending = true;
+    state.railActive = true;
+    var model = (state.settings && state.settings.openaiModel) || 'gpt-6-luna';
+    var effort = (state.settings && state.settings.reasoningEffort) || 'medium';
+    if (!state.messages[state.activeChatId]) state.messages[state.activeChatId] = [];
+    state.messages[state.activeChatId].push({ id: 'tmp-' + Date.now(), role: 'user', content: txt });
+    renderAll();
+
+    gasRun('fdSendMessage', { chatId: state.activeChatId, text: txt, model: model, reasoningEffort: effort })
+      .then(function (res) {
+        state.sending = false;
+        state.messages[state.activeChatId] = res.messages;
+        if (res.chat) {
+          state.chats = state.chats.map(function (c) { return c.id === res.chat.id ? res.chat : c; });
+        }
+        return gasRun('fdBootstrap').then(function (b) { state.logs = b.logs || []; });
+      })
+      .catch(function (err) {
+        state.sending = false;
+        showToast(err.message);
+      })
+      .finally(function () { renderAll(); });
+  }
+
+  function renderAll() {
+    applyThemeAndLang();
+    renderSidebar();
+    renderMainArea();
+  }
+
+  // Header controls
+  document.getElementById('btn-lang-ru').onclick = function () { state.lang = 'ru'; localStorage.setItem('fd_lang', 'ru'); renderAll(); };
+  document.getElementById('btn-lang-en').onclick = function () { state.lang = 'en'; localStorage.setItem('fd_lang', 'en'); renderAll(); };
+  document.getElementById('btn-theme').onclick = function () { state.theme = state.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('fd_theme', state.theme); renderAll(); };
+  document.getElementById('btn-call').onclick = function () {
+    showToast(tr('Для голосовых звонков в реальном времени нужен WebSocket-сервер (настройки моделей сохраняются здесь).', 'Real-time voice calls require a WebSocket server (model settings are saved here).'));
+  };
+
+  // Bootstrap
+  applyThemeAndLang();
+  document.getElementById('main-area').innerHTML = '<div class="flex-1 flex items-center justify-center text-xs text-slate-400">Загрузка FocusDesk...</div>';
+  gasRun('fdBootstrap').then(function (data) {
+    applySettingsToDrafts(data.settings);
+    state.chats = data.chats || [];
+    state.messages = data.messages || {};
+    state.documents = data.documents || [];
+    state.meetings = data.meetings || [];
+    state.calendarEvents = data.calendarEvents || [];
+    state.calendarError = data.calendarError || '';
+    state.telegramGroups = data.telegramGroups || [];
+    state.telegramMessages = data.telegramMessages || {};
+    state.logs = data.logs || [];
+    var first = state.chats.find(function (c) { return c.kind === 'general'; }) || state.chats[0];
+    if (first) state.activeChatId = first.id;
+    renderAll();
+  }).catch(function (err) {
+    showToast(err.message);
+    document.getElementById('main-area').innerHTML = '<div class="flex-1 flex items-center justify-center text-xs text-red-500 p-4 text-center">' + esc(err.message) + '</div>';
+  });
+})();
+</script>
+</body>
+</html>
