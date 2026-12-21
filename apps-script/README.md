@@ -1,4 +1,4 @@
-# FocusDesk — Google Apps Script Web App (`Code.gs`)
+# FocusDesk — Google Apps Script Web App
 
 ## Как развернуть
 
