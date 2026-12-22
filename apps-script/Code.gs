@@ -1,5 +1,6 @@
 var FD_USD_TO_RUB = 80;
-var FD_CHUNK_SIZE = 7500; // безопасный запас до лимита 9 КБ на свойство Apps Script
+var FD_CHUNK_SIZE = 7500;
+var FD_TODOIST_BASE = 'https://api.todoist.com/api/v1';
 
 var FD_PROVIDER_URLS = {
   openai: 'https://api.openai.com/v1',
@@ -16,23 +17,23 @@ var FD_PROVIDER_URLS = {
 var FD_GOOGLE_LIVE_URL = 'https://generativelanguage.googleapis.com';
 
 var FD_DIALOG_MODELS = [
-  { id: 'gpt-6-luna', provider: 'openai', providerLabel: 'OpenAI', labelRu: 'GPT-6 Luna', labelEn: 'GPT-6 Luna', tierRu: 'Быстрая · повседневные задачи', tierEn: 'Fast · daily tasks', inRate: 0.15, outRate: 0.6 },
-  { id: 'gpt-6.1-terra', provider: 'openai', providerLabel: 'OpenAI', labelRu: 'GPT-6.1 Terra', labelEn: 'GPT-6.1 Terra', tierRu: 'Универсальная · высокая точность', tierEn: 'All-round · reasoning & vision', inRate: 0.6, outRate: 2.4 },
-  { id: 'gpt-6.2-sol', provider: 'openai', providerLabel: 'OpenAI', labelRu: 'GPT-6.2 Sol', labelEn: 'GPT-6.2 Sol', tierRu: 'Новейшая · сложные задачи', tierEn: 'Latest balanced · complex tasks', inRate: 2.5, outRate: 12.0 },
-  { id: 'gemini-4-hydrogen', provider: 'google', providerLabel: 'Google', labelRu: 'Gemini 4 Hydrogen', labelEn: 'Gemini 4 Hydrogen', tierRu: 'Быстрая · повседневные задачи', tierEn: 'Fast · everyday tasks', inRate: 0.5, outRate: 2.5 },
-  { id: 'gemini-4-argon', provider: 'google', providerLabel: 'Google', labelRu: 'Gemini 4 Argon', labelEn: 'Gemini 4 Argon', tierRu: 'Эффективная · точный анализ', tierEn: 'Efficient · crisp reasoning', inRate: 0.8, outRate: 3.5 },
-  { id: 'gemini-4-neon', provider: 'google', providerLabel: 'Google', labelRu: 'Gemini 4 Neon', labelEn: 'Gemini 4 Neon', tierRu: 'Продвинутая · код и глубокий анализ', tierEn: 'Advanced · coding & deep analysis', inRate: 2.0, outRate: 10.0 },
-  { id: 'claude-haiku-5-5', provider: 'anthropic', providerLabel: 'Anthropic', labelRu: 'Claude 5.5 Haiku', labelEn: 'Claude 5.5 Haiku', tierRu: 'Быстрая · повседневные задачи', tierEn: 'Fast · daily tasks', inRate: 0.8, outRate: 4.0 },
-  { id: 'claude-sonnet-5-5', provider: 'anthropic', providerLabel: 'Anthropic', labelRu: 'Claude 5.5 Sonnet', labelEn: 'Claude 5.5 Sonnet', tierRu: 'Универсальная · высокая точность', tierEn: 'All-round · high accuracy', inRate: 3.0, outRate: 15.0 },
-  { id: 'deepseek-flash', provider: 'deepseek', providerLabel: 'DeepSeek', labelRu: 'DeepSeek Flash', labelEn: 'DeepSeek Flash', tierRu: 'Быстрая · DeepSeek V4.1 Flash', tierEn: 'Fast · DeepSeek V4.1 Flash', inRate: 0.2, outRate: 0.8 },
-  { id: 'deepseek-v4-pro', provider: 'deepseek', providerLabel: 'DeepSeek', labelRu: 'DeepSeek V4 Pro', labelEn: 'DeepSeek V4 Pro', tierRu: 'Продвинутая · рассуждения и код', tierEn: 'Flagship · deep reasoning & coding', inRate: 0.55, outRate: 2.19 },
-  { id: 'grok-4-3', provider: 'xai', providerLabel: 'xAI', labelRu: 'Grok 4.3', labelEn: 'Grok 4.3', tierRu: 'Быстрая · контекст 1M токенов', tierEn: 'Fast · 1M context workhorse', inRate: 0.6, outRate: 2.4 },
-  { id: 'grok-4-7', provider: 'xai', providerLabel: 'xAI', labelRu: 'Grok 4.7', labelEn: 'Grok 4.7', tierRu: 'Универсальная · сложный анализ', tierEn: 'All-round · complex work', inRate: 3.0, outRate: 15.0 },
-  { id: 'qwen4-35b-a3b', provider: 'qwen', providerLabel: 'Qwen', labelRu: 'Qwen4 35B A3B', labelEn: 'Qwen4 35B A3B', tierRu: 'Быстрая · новейшая MoE', tierEn: 'Fast · latest MoE', inRate: 0.15, outRate: 0.6 },
-  { id: 'qwen4-max', provider: 'qwen', providerLabel: 'Qwen', labelRu: 'Qwen4 Max', labelEn: 'Qwen4 Max', tierRu: 'Универсальная · высокая точность', tierEn: 'All-round · high accuracy', inRate: 0.8, outRate: 3.2 },
-  { id: 'mistral-5-nano', provider: 'mistral', providerLabel: 'Mistral', labelRu: 'Mistral 5 Nano', labelEn: 'Mistral 5 Nano', tierRu: 'Быстрая · повседневные задачи', tierEn: 'Fast · daily tasks', inRate: 0.1, outRate: 0.4 },
-  { id: 'mistral-5-flash', provider: 'mistral', providerLabel: 'Mistral', labelRu: 'Mistral 5 Flash', labelEn: 'Mistral 5 Flash', tierRu: 'Универсальная · высокая точность', tierEn: 'All-round · high accuracy', inRate: 0.3, outRate: 1.2 },
-  { id: 'mistral-small-4', provider: 'mistral', providerLabel: 'Mistral', labelRu: 'Mistral Small 4', labelEn: 'Mistral Small 4', tierRu: 'Компактная · высокая эффективность', tierEn: 'Compact · high efficiency', inRate: 0.15, outRate: 0.6 },
+  { id: 'gpt-6-luna', provider: 'openai', inRate: 0.15, outRate: 0.6 },
+  { id: 'gpt-6.1-terra', provider: 'openai', inRate: 0.6, outRate: 2.4 },
+  { id: 'gpt-6.2-sol', provider: 'openai', inRate: 2.5, outRate: 12.0 },
+  { id: 'gemini-4-hydrogen', provider: 'google', inRate: 0.5, outRate: 2.5 },
+  { id: 'gemini-4-argon', provider: 'google', inRate: 0.8, outRate: 3.5 },
+  { id: 'gemini-4-neon', provider: 'google', inRate: 2.0, outRate: 10.0 },
+  { id: 'claude-haiku-5-5', provider: 'anthropic', inRate: 0.8, outRate: 4.0 },
+  { id: 'claude-sonnet-5-5', provider: 'anthropic', inRate: 3.0, outRate: 15.0 },
+  { id: 'deepseek-flash', provider: 'deepseek', inRate: 0.2, outRate: 0.8 },
+  { id: 'deepseek-v4-pro', provider: 'deepseek', inRate: 0.55, outRate: 2.19 },
+  { id: 'grok-4-3', provider: 'xai', inRate: 0.6, outRate: 2.4 },
+  { id: 'grok-4-7', provider: 'xai', inRate: 3.0, outRate: 15.0 },
+  { id: 'qwen4-35b-a3b', provider: 'qwen', inRate: 0.15, outRate: 0.6 },
+  { id: 'qwen4-max', provider: 'qwen', inRate: 0.8, outRate: 3.2 },
+  { id: 'mistral-5-nano', provider: 'mistral', inRate: 0.1, outRate: 0.4 },
+  { id: 'mistral-5-flash', provider: 'mistral', inRate: 0.3, outRate: 1.2 },
+  { id: 'mistral-small-4', provider: 'mistral', inRate: 0.15, outRate: 0.6 },
 ];
 
 var FD_CALL_MODELS = ['gemini-4-live', 'gpt-live-1.1'];
@@ -43,8 +44,8 @@ var FD_CALL_MODELS = ['gemini-4-live', 'gpt-live-1.1'];
 
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('index')
-    .setTitle('FocusDesk')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+    .setTitle('FocusDesk — Personal AI Workspace')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1.0')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
@@ -119,6 +120,10 @@ function fdSetSecret_(key, val) {
     props.deleteProperty('fd_sec_' + key);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Utilities
+// ---------------------------------------------------------------------------
 
 function fdNowIso_() {
   return new Date().toISOString();
@@ -216,8 +221,99 @@ function fdUsdToRub_(usd) {
   return Math.round(usd * FD_USD_TO_RUB * 100) / 100;
 }
 
+function fdParseQuery_(qs) {
+  var out = {};
+  if (!qs) return out;
+  var clean = String(qs).replace(/^\?/, '');
+  if (!clean) return out;
+  var pairs = clean.split('&');
+  for (var i = 0; i < pairs.length; i++) {
+    var idx = pairs[i].indexOf('=');
+    if (idx < 0) {
+      out[decodeURIComponent(pairs[i])] = '';
+    } else {
+      var k = decodeURIComponent(pairs[i].slice(0, idx).replace(/\+/g, ' '));
+      var v = decodeURIComponent(pairs[i].slice(idx + 1).replace(/\+/g, ' '));
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function fdParseUrl_(rawUrl) {
+  var s = String(rawUrl || '');
+  var hashIdx = s.indexOf('#');
+  if (hashIdx >= 0) s = s.slice(0, hashIdx);
+  var qIdx = s.indexOf('?');
+  var path = qIdx >= 0 ? s.slice(0, qIdx) : s;
+  var query = qIdx >= 0 ? fdParseQuery_(s.slice(qIdx + 1)) : {};
+  path = path.replace(/^https?:\/\/[^/]+/i, '');
+  if (!path.startsWith('/')) path = '/' + path;
+  return { path: path, query: query };
+}
+
+function fdOk_(body) {
+  return { status: 200, body: body };
+}
+
+function fdErr_(status, message, extra) {
+  var payload = Object.assign({ error: String(message || 'Ошибка') }, extra || {});
+  return { status: status || 400, body: payload };
+}
+
+function fdNemotronStatus_(errorMsg) {
+  return {
+    installed: false,
+    downloading: false,
+    progressPercent: 0,
+    downloadedBytes: 0,
+    totalBytes: 682000000,
+    currentFile: '',
+    error: errorMsg || '',
+    modelLabel: 'NVIDIA Nemotron 3.5 ASR (0.6B INT8)',
+  };
+}
+
+function fdChunkCount_() {
+  var docs = fdReadJson_('fd_docs', []);
+  var meetings = fdReadJson_('fd_meetings', []);
+  var tgMsgs = fdReadJson_('fd_tg_msgs', {});
+  var total = 0;
+  for (var i = 0; i < docs.length; i++) {
+    total += Number(docs[i].chunkCount || 1);
+  }
+  for (var j = 0; j < meetings.length; j++) {
+    total += Number(meetings[j].chunkCount || 1);
+  }
+  var tgKeys = Object.keys(tgMsgs);
+  for (var k = 0; k < tgKeys.length; k++) {
+    var arr = tgMsgs[tgKeys[k]];
+    if (Array.isArray(arr) && arr.length > 0) {
+      total += Math.ceil(arr.length / 5);
+    }
+  }
+  return total;
+}
+
+function fdEstimateChunks_(text) {
+  var len = String(text || '').trim().length;
+  if (!len) return 0;
+  return Math.max(1, Math.ceil(len / 700));
+}
+
+function fdSplitIntoDeltas_(text, chunkSize) {
+  var str = String(text || '');
+  var size = chunkSize || 28;
+  var out = [];
+  for (var i = 0; i < str.length; i += size) {
+    out.push(str.slice(i, i + size));
+  }
+  if (out.length === 0) out.push('');
+  return out;
+}
+
 // ---------------------------------------------------------------------------
-// Seed & Default Data
+// Settings & Seed Data
 // ---------------------------------------------------------------------------
 
 function fdDefaultSettings_() {
@@ -321,6 +417,7 @@ function fdGetPublicSettings_() {
     hasSttOpenaiKey: Boolean(fdGetSecret_('stt')),
     sttOpenaiVerified: Boolean(s.sttOpenaiVerified),
     sttOpenaiVerifyMessage: s.sttOpenaiVerifyMessage || '',
+    nemotronStatus: fdNemotronStatus_(),
     callModel: s.callModel,
     callEndpointMode: callConfigs[s.callModel].endpointMode,
     callBaseUrl: activeCall.baseUrl || '',
@@ -337,9 +434,10 @@ function fdGetPublicSettings_() {
     telegramVerified: Boolean(s.telegramVerified),
     telegramVerifyMessage: s.telegramVerifyMessage || '',
     googleClientId: s.googleClientId || '',
+    hasGoogleClientSecret: Boolean(fdGetSecret_('google_secret')),
     googleRedirectUri: s.googleRedirectUri || callbackUrl,
     googleConnected: true,
-    googleVerifyMessage: s.googleVerifyMessage || '',
+    googleVerifyMessage: s.googleVerifyMessage || 'В Apps Script используется встроенный доступ к Google Календарю.',
     effectiveCallbackUrl: callbackUrl,
   };
 }
@@ -372,11 +470,11 @@ function fdEnsureSeed_() {
     }]);
     fdWriteJson_('fd_msgs_tool-meetings', [{
       id: 'msg-tool-mtg-1', chatId: 'tool-meetings', role: 'assistant', createdAt: now,
-      content: 'Это раздел «Встречи». Вставьте расшифровку встречи, чтобы сохранить конспект и извлечь задачи.'
+      content: 'Это раздел «Встречи». Загрузите текстовую расшифровку встречи (.txt / .md), чтобы сохранить конспект и извлечь задачи.'
     }]);
     fdWriteJson_('fd_msgs_tool-telegram', [{
       id: 'msg-tool-tg-1', chatId: 'tool-telegram', role: 'assistant', createdAt: now,
-      content: 'Это раздел «Telegram». Подключите токен бота в Настройках, чтобы получать обновления групп и отправлять сообщения.'
+      content: 'Это раздел «Telegram». Подключите токен бота в Настройках, чтобы получать обновления групп, анализировать поручения и отправлять сообщения.'
     }]);
   }
   return chats;
@@ -410,7 +508,218 @@ function fdAddLog_(entry) {
 }
 
 // ---------------------------------------------------------------------------
-// Public RPC Methods (called from index.html via google.script.run)
+// Unified HTTP-like API Router (called from index.html fetch shim)
+// ---------------------------------------------------------------------------
+
+function fdApiDispatch(method, rawUrl, bodyJson) {
+  var m = String(method || 'GET').toUpperCase();
+  var parsed = fdParseUrl_(rawUrl);
+  var p = parsed.path;
+  var q = parsed.query;
+  var body = {};
+  if (bodyJson && typeof bodyJson === 'string') {
+    try {
+      body = JSON.parse(bodyJson);
+    } catch (e) {
+      body = {};
+    }
+  } else if (bodyJson && typeof bodyJson === 'object') {
+    body = bodyJson;
+  }
+
+  try {
+    // Bootstrap & Logs
+    if (m === 'GET' && p === '/api/bootstrap') {
+      return fdOk_(fdBootstrap());
+    }
+    if (m === 'GET' && p === '/api/logs') {
+      return fdOk_({ logs: fdReadJson_('fd_logs', []) });
+    }
+    if (m === 'DELETE' && p === '/api/logs') {
+      return fdOk_(fdClearLogs());
+    }
+
+    // Chats
+    if (m === 'POST' && p === '/api/chats') {
+      return fdOk_(fdCreateChat());
+    }
+    var chatMatch = p.match(/^\/api\/chats\/([^/]+)$/);
+    if (chatMatch) {
+      var chatId = decodeURIComponent(chatMatch[1]);
+      if (m === 'PATCH') return fdOk_(fdRenameChat(chatId, body.title));
+      if (m === 'DELETE') return fdOk_(fdDeleteChat(chatId));
+    }
+    var streamMatch = p.match(/^\/api\/chats\/([^/]+)\/messages\/stream$/);
+    if (m === 'POST' && streamMatch) {
+      return fdHandleChatStream_(decodeURIComponent(streamMatch[1]), body);
+    }
+    var formMatch = p.match(/^\/api\/chats\/([^/]+)\/forms\/([^/]+)$/);
+    if (m === 'POST' && formMatch) {
+      return fdHandleFormAction_(decodeURIComponent(formMatch[1]), decodeURIComponent(formMatch[2]), body);
+    }
+
+    // Settings
+    if (m === 'POST' && p === '/api/settings/model-preferences') {
+      return fdOk_(fdSaveModelPreferences(body));
+    }
+    if (m === 'POST' && p === '/api/settings/openai') {
+      return fdOk_(fdSaveOpenAi(body));
+    }
+    if (m === 'POST' && p === '/api/settings/openai/verify') {
+      return fdOk_(fdVerifyOpenAi(body));
+    }
+    if (m === 'POST' && p === '/api/settings/stt') {
+      return fdOk_(fdSaveStt(body));
+    }
+    if (m === 'POST' && p === '/api/settings/stt/verify') {
+      return fdOk_(fdVerifyStt(body));
+    }
+    if (m === 'GET' && p === '/api/settings/stt/nemotron/status') {
+      return fdOk_({ nemotronStatus: fdNemotronStatus_(), settings: fdGetPublicSettings_() });
+    }
+    if (m === 'POST' && p === '/api/settings/stt/nemotron/download') {
+      return fdOk_({
+        nemotronStatus: fdNemotronStatus_('Локальные веса Nemotron ONNX поддерживаются только в Node.js-версии сервера. В Apps Script выберите OpenAI Whisper API.'),
+        settings: fdGetPublicSettings_(),
+      });
+    }
+    if (m === 'POST' && p === '/api/settings/call') {
+      return fdOk_(fdSaveCall(body));
+    }
+    if (m === 'POST' && p === '/api/settings/call/verify') {
+      return fdOk_(fdVerifyCall(body));
+    }
+    if (m === 'POST' && p === '/api/settings/todoist') {
+      return fdOk_(fdSaveTodoist(body));
+    }
+    if (m === 'POST' && p === '/api/settings/todoist/verify') {
+      return fdOk_(fdVerifyTodoist(body));
+    }
+    if (m === 'POST' && p === '/api/settings/telegram') {
+      return fdOk_(fdSaveTelegram(body));
+    }
+    if (m === 'POST' && p === '/api/settings/telegram/verify') {
+      return fdOk_(fdVerifyTelegram(body));
+    }
+    if (m === 'POST' && p === '/api/settings/google') {
+      return fdOk_(fdSaveGoogle_(body));
+    }
+    if (m === 'POST' && p === '/api/settings/google/verify') {
+      return fdOk_(fdVerifyGoogle_());
+    }
+    if (m === 'GET' && p === '/api/settings/google/auth-url') {
+      return fdOk_({ url: '', error: 'В Apps Script используется встроенный доступ к Google Календарю (отдельный OAuth не требуется).' });
+    }
+
+    // Todoist & Suggested Tasks
+    if (m === 'GET' && p === '/api/todoist/data') {
+      return fdOk_(fdGetTodoistData_());
+    }
+    if (m === 'POST' && p === '/api/todoist/tasks') {
+      return fdOk_(fdCreateTodoistTask_(body));
+    }
+    var todoistToggle = p.match(/^\/api\/todoist\/tasks\/([^/]+)\/toggle$/);
+    if (m === 'POST' && todoistToggle) {
+      return fdOk_(fdToggleTodoistTask_(decodeURIComponent(todoistToggle[1]), Boolean(body.complete)));
+    }
+    var todoistDel = p.match(/^\/api\/todoist\/tasks\/([^/]+)$/);
+    if (m === 'DELETE' && todoistDel) {
+      return fdOk_(fdDeleteTodoistTask_(decodeURIComponent(todoistDel[1])));
+    }
+    var sugCreate = p.match(/^\/api\/suggested-tasks\/([^/]+)\/create$/);
+    if (m === 'POST' && sugCreate) {
+      return fdOk_(fdCreateFromSuggested_(decodeURIComponent(sugCreate[1]), body));
+    }
+    var sugDismiss = p.match(/^\/api\/suggested-tasks\/([^/]+)\/dismiss$/);
+    if (m === 'POST' && sugDismiss) {
+      return fdOk_(fdDismissSuggested_(decodeURIComponent(sugDismiss[1])));
+    }
+
+    // Calendar (Native CalendarApp)
+    if (m === 'GET' && p === '/api/calendar/events') {
+      return fdOk_(fdGetCalendarEventsRange_(q.timeMin, q.timeMax));
+    }
+    if (m === 'POST' && p === '/api/calendar/events') {
+      return fdOk_(fdCreateCalendarEventApi_(body));
+    }
+    var calDel = p.match(/^\/api\/calendar\/events\/([^/]+)$/);
+    if (m === 'DELETE' && calDel) {
+      return fdOk_(fdDeleteCalendarEvent_(decodeURIComponent(calDel[1])));
+    }
+
+    // Test Samples
+    if (m === 'GET' && p === '/api/test-samples') {
+      return fdOk_({ documents: [], meetings: [] });
+    }
+    if (m === 'POST' && p === '/api/test-samples/documents/import') {
+      return fdErr_(400, 'Встроенные тестовые файлы доступны только в Node.js-версии. Загрузите свой файл или ссылку на Google Docs.');
+    }
+    if (m === 'POST' && p === '/api/test-samples/meetings/import') {
+      return fdErr_(400, 'Встроенные тестовые аудиофайлы доступны только в Node.js-версии. Загрузите текстовую расшифровку (.txt / .md).');
+    }
+
+    // Documents & RAG
+    if (m === 'POST' && p === '/api/documents') {
+      return fdOk_(fdCreateDocumentApi_(body));
+    }
+    if (m === 'POST' && p === '/api/documents/upload') {
+      return fdUploadDocumentsApi_(body);
+    }
+    if (m === 'POST' && p === '/api/documents/google-link') {
+      return fdOk_(fdImportGoogleLinkApi_(body));
+    }
+    var docSync = p.match(/^\/api\/documents\/([^/]+)\/sync$/);
+    if (m === 'POST' && docSync) {
+      return fdOk_(fdSyncDocumentApi_(decodeURIComponent(docSync[1])));
+    }
+    var docMatch = p.match(/^\/api\/documents\/([^/]+)$/);
+    if (docMatch) {
+      var docId = decodeURIComponent(docMatch[1]);
+      if (m === 'PUT') return fdOk_(fdUpdateDocumentApi_(docId, body));
+      if (m === 'DELETE') return fdOk_(fdDeleteDocumentApi_(docId));
+    }
+    if (m === 'POST' && p === '/api/rag/search') {
+      return fdOk_({ hits: fdSearchRag_(body.query || '', Number(body.topK || 8)), usedOpenAi: false });
+    }
+
+    // Meetings
+    if (m === 'POST' && p === '/api/meetings/upload') {
+      return fdUploadMeetingsApi_(body);
+    }
+    var mtgDel = p.match(/^\/api\/meetings\/([^/]+)$/);
+    if (m === 'DELETE' && mtgDel) {
+      return fdOk_(fdDeleteMeetingApi_(decodeURIComponent(mtgDel[1])));
+    }
+
+    // Telegram
+    if (m === 'GET' && p === '/api/telegram/state') {
+      return fdOk_(fdGetTelegramState_(q.chatId));
+    }
+    if (m === 'POST' && p === '/api/telegram/sync') {
+      return fdOk_(fdSyncTelegramApi_(body));
+    }
+    var tgAnalyze = p.match(/^\/api\/telegram\/groups\/([^/]+)\/analyze$/);
+    if (m === 'POST' && tgAnalyze) {
+      return fdOk_(fdAnalyzeTelegramGroup_(decodeURIComponent(tgAnalyze[1])));
+    }
+    var tgSend = p.match(/^\/api\/telegram\/groups\/([^/]+)\/send$/);
+    if (m === 'POST' && tgSend) {
+      return fdOk_(fdSendTelegramGroup_(decodeURIComponent(tgSend[1]), body));
+    }
+
+    // Voice Transcribe
+    if (m === 'POST' && p === '/api/voice/transcribe') {
+      return fdErr_(400, 'Потоковая расшифровка аудиофайлов с микрофона выполняется на Node.js-сервере. В Apps Script доступен текстовый ввод.');
+    }
+
+    return fdErr_(404, 'Неизвестный маршрут API: ' + m + ' ' + p);
+  } catch (err) {
+    return fdErr_(400, err && err.message ? err.message : String(err));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bootstrap & Chats
 // ---------------------------------------------------------------------------
 
 function fdBootstrap() {
@@ -419,19 +728,15 @@ function fdBootstrap() {
   for (var i = 0; i < chats.length; i++) {
     messages[chats[i].id] = fdReadJson_('fd_msgs_' + chats[i].id, []);
   }
-  var calResult = fdGetCalendarEvents();
   return {
     settings: fdGetPublicSettings_(),
     chats: chats,
     messages: messages,
+    suggestedTasks: fdReadJson_('fd_suggested', []),
     documents: fdReadJson_('fd_docs', []),
     meetings: fdReadJson_('fd_meetings', []),
-    suggestedTasks: fdReadJson_('fd_suggested', []),
-    telegramGroups: fdReadJson_('fd_tg_groups', []),
-    telegramMessages: fdReadJson_('fd_tg_msgs', {}),
-    calendarEvents: calResult.events || [],
-    calendarError: calResult.error || '',
     logs: fdReadJson_('fd_logs', []),
+    ragChunkCount: fdChunkCount_(),
   };
 }
 
@@ -476,10 +781,22 @@ function fdDeleteChat(chatId) {
   return { ok: true };
 }
 
+function fdClearLogs() {
+  fdWriteJson_('fd_logs', []);
+  return { logs: [] };
+}
+
+// ---------------------------------------------------------------------------
+// Settings Handlers
+// ---------------------------------------------------------------------------
+
 function fdSaveModelPreferences(payload) {
   var s = fdGetSettingsRaw_();
   if (payload && typeof payload.openaiModel === 'string' && payload.openaiModel.trim()) {
     s.openaiModel = payload.openaiModel.trim();
+  }
+  if (payload && payload.reasoningByModel && typeof payload.reasoningByModel === 'object') {
+    s.reasoningByModel = Object.assign({}, s.reasoningByModel || {}, payload.reasoningByModel);
   }
   if (payload && typeof payload.reasoningEffort === 'string') {
     s.reasoningEffort = payload.reasoningEffort;
@@ -543,6 +860,12 @@ function fdVerifyOpenAi(payload) {
       s.availableModels = [];
     }
     s.openaiBaseUrl = baseUrl;
+  }
+  if (payload && typeof payload.mcpServerUrl === 'string') {
+    s.openaiMcpServerUrl = payload.mcpServerUrl.trim();
+  }
+  if (payload && typeof payload.mcpAuthToken === 'string' && payload.mcpAuthToken.trim()) {
+    fdSetSecret_('mcp', payload.mcpAuthToken.trim());
   }
   var apiKey = (payload && typeof payload.apiKey === 'string' && payload.apiKey.trim())
     ? payload.apiKey.trim()
@@ -647,6 +970,9 @@ function fdSaveStt(payload) {
 
 function fdVerifyStt(payload) {
   var s = fdGetSettingsRaw_();
+  if (payload.sttProvider === 'openai_whisper' || payload.sttProvider === 'nemotron') {
+    s.sttProvider = payload.sttProvider;
+  }
   if (fdIsEndpointMode_(payload.sttEndpointMode)) s.sttEndpointMode = payload.sttEndpointMode;
   if (typeof payload.sttBaseUrl === 'string') {
     s.sttBaseUrl = payload.sttBaseUrl.trim() ? fdValidateBaseUrl_(payload.sttBaseUrl) : '';
@@ -796,21 +1122,60 @@ function fdVerifyCall(payload) {
   }
 }
 
+function fdSaveGoogle_(payload) {
+  var s = fdGetSettingsRaw_();
+  if (typeof payload.clientId === 'string') s.googleClientId = payload.clientId.trim();
+  if (typeof payload.redirectUri === 'string') s.googleRedirectUri = payload.redirectUri.trim();
+  if (typeof payload.clientSecret === 'string' && payload.clientSecret.trim()) {
+    fdSetSecret_('google_secret', payload.clientSecret.trim());
+  }
+  s.googleConnected = true;
+  s.googleVerifyMessage = 'В Apps Script используется встроенный доступ к Google Календарю.';
+  fdWriteJson_('fd_settings', s);
+  return { settings: fdGetPublicSettings_() };
+}
+
+function fdVerifyGoogle_() {
+  var s = fdGetSettingsRaw_();
+  try {
+    var cal = CalendarApp.getDefaultCalendar();
+    var name = cal ? cal.getName() : 'Основной календарь';
+    s.googleConnected = true;
+    s.googleVerifyMessage = 'Подключён Google Календарь: ' + name;
+    fdWriteJson_('fd_settings', s);
+    return { ok: true, message: s.googleVerifyMessage, settings: fdGetPublicSettings_() };
+  } catch (err) {
+    var msg = err && err.message ? err.message : String(err);
+    return { ok: false, message: msg, settings: fdGetPublicSettings_() };
+  }
+}
+
 // ---------------------------------------------------------------------------
-// AI Chat & RAG Search
+// RAG Search
 // ---------------------------------------------------------------------------
 
 function fdSearchRag_(query, limit) {
-  var qTerms = String(query || '').toLowerCase().split(/[\s,.;:!?()]+/).filter(function (w) { return w.length > 2; });
+  var qTerms = String(query || '').toLowerCase().split(/[\s,.;:!?()«»"']+/).filter(function (w) { return w.length > 2; });
   if (qTerms.length === 0) return [];
   var docs = fdReadJson_('fd_docs', []);
   var meetings = fdReadJson_('fd_meetings', []);
+  var tgMsgs = fdReadJson_('fd_tg_msgs', {});
+  var tgGroups = fdReadJson_('fd_tg_groups', []);
   var pool = [];
   docs.forEach(function (d) {
-    pool.push({ sourceType: 'document', sourceId: d.id, sourceTitle: d.title, text: d.content || '' });
+    pool.push({ id: 'rag-' + d.id + '-0', sourceType: 'document', sourceId: d.id, sourceTitle: d.title, chunkIndex: 0, text: d.content || '' });
   });
   meetings.forEach(function (m) {
-    pool.push({ sourceType: 'meeting', sourceId: m.id, sourceTitle: m.title, text: (m.summary || '') + '\n' + (m.transcript || '') });
+    pool.push({ id: 'rag-' + m.id + '-0', sourceType: 'meeting', sourceId: m.id, sourceTitle: m.title, chunkIndex: 0, text: (m.summary || '') + '\n' + (m.transcript || '') });
+  });
+  Object.keys(tgMsgs).forEach(function (cid) {
+    var grp = tgGroups.filter(function (g) { return String(g.chatId) === String(cid); })[0];
+    var title = (grp && grp.title) || ('Telegram ' + cid);
+    var arr = tgMsgs[cid] || [];
+    if (arr.length > 0) {
+      var joined = arr.slice(-20).map(function (m) { return (m.senderName || 'User') + ': ' + m.text; }).join('\n');
+      pool.push({ id: 'rag-tg-' + cid + '-0', sourceType: 'telegram', sourceId: String(cid), sourceTitle: title, chunkIndex: 0, text: joined });
+    }
   });
   var hits = [];
   pool.forEach(function (item) {
@@ -821,10 +1186,12 @@ function fdSearchRag_(query, limit) {
     });
     if (score > 0) {
       hits.push({
+        id: item.id,
         sourceType: item.sourceType,
         sourceId: item.sourceId,
         sourceTitle: item.sourceTitle,
-        text: item.text.slice(0, 500),
+        chunkIndex: item.chunkIndex,
+        text: item.text.slice(0, 600),
         score: Math.round((score / qTerms.length) * 100) / 100,
       });
     }
@@ -833,15 +1200,14 @@ function fdSearchRag_(query, limit) {
   return hits.slice(0, limit || 4);
 }
 
-function fdSearchKnowledge(query) {
-  return { hits: fdSearchRag_(query, 8) };
-}
+// ---------------------------------------------------------------------------
+// AI Chat Stream & Forms
+// ---------------------------------------------------------------------------
 
-function fdSendMessage(payload) {
+function fdHandleChatStream_(chatId, payload) {
   var started = new Date().getTime();
-  var chatId = String(payload.chatId || '');
-  var text = String(payload.text || '').trim();
-  if (!chatId || !text) throw new Error('Пустое сообщение');
+  var text = String(payload.text || payload.content || '').trim();
+  if (!chatId || !text) return fdErr_(400, 'Пустое сообщение');
 
   var s = fdGetSettingsRaw_();
   var model = String(payload.model || s.openaiModel || 'gpt-6-luna').trim();
@@ -872,18 +1238,27 @@ function fdSendMessage(payload) {
   }
   fdWriteJson_('fd_chats', chats);
 
+  var streamMsgId = 'stream-' + fdId_('asst');
+  var sseEvents = [
+    { type: 'start', userMessage: userMsg, streamMessageId: streamMsgId },
+    { type: 'status', text: 'Поиск по базе знаний и подготовка контекста…' },
+  ];
+
   var apiKey = fdGetSecret_('openai');
   var baseUrl = s.openaiBaseUrl || FD_PROVIDER_URLS.openai;
   var ragHits = fdSearchRag_(text, 3);
   var reasoningSteps = [];
   if (ragHits.length > 0) {
-    reasoningSteps.push({
+    var ragStep = {
+      id: fdId_('step'),
       stepTitle: 'Поиск по базе знаний',
       toolNameRu: 'База знаний (RAG)',
       thought: 'Найдено релевантных фрагментов: ' + ragHits.length,
       outcome: ragHits.map(function (h) { return h.sourceTitle; }).join(', '),
-      durationMs: 45,
-    });
+      durationMs: 42,
+    };
+    reasoningSteps.push(ragStep);
+    sseEvents.push({ type: 'step', step: ragStep });
   }
 
   var replyText = '';
@@ -894,12 +1269,15 @@ function fdSendMessage(payload) {
 
   if (!apiKey) {
     status = 'info';
-    replyText = 'API-токен не задан. Откройте «Настройки -> Доступы -> API / LLM», укажите провайдер и токен, затем повторите запрос.';
+    replyText = 'API-токен не задан. Откройте «Настройки → Доступы → API / LLM», укажите провайдер и токен, затем повторите запрос.';
     if (ragHits.length > 0) {
       replyText += '\n\nНайденные фрагменты в базе знаний:\n- ' + ragHits.map(function (h) { return h.sourceTitle + ': ' + h.text.slice(0, 140) + '…'; }).join('\n- ');
     }
   } else {
     var systemPrompt = 'Ты — FocusDesk, личный AI-помощник. Отвечай чётко, кратко и по делу на языке пользователя.';
+    if (chatObj && chatObj.toolId) {
+      systemPrompt += '\nТекущий раздел: ' + chatObj.title + '.';
+    }
     if (ragHits.length > 0) {
       systemPrompt += '\n\nКонтекст из базы знаний:\n' + ragHits.map(function (h) {
         return '[' + h.sourceTitle + ']\n' + h.text;
@@ -908,13 +1286,13 @@ function fdSendMessage(payload) {
     var history = msgs.slice(-12).map(function (m) {
       return { role: m.role, content: m.content };
     });
-    var body = {
+    var reqBody = {
       model: model,
       messages: [{ role: 'system', content: systemPrompt }].concat(history),
     };
     var modelProvider = fdDetectModelProvider_(model, baseUrl);
     if (modelProvider === 'openai' && effort !== 'off') {
-      body.reasoning_effort = effort;
+      reqBody.reasoning_effort = effort;
     }
 
     try {
@@ -922,7 +1300,7 @@ function fdSendMessage(payload) {
         method: 'post',
         contentType: 'application/json',
         headers: { Authorization: 'Bearer ' + apiKey },
-        payload: JSON.stringify(body),
+        payload: JSON.stringify(reqBody),
         muteHttpExceptions: true,
       });
       var code = resp.getResponseCode();
@@ -935,13 +1313,16 @@ function fdSendMessage(payload) {
         promptTokens = Number(usage.prompt_tokens || 0);
         completionTokens = Number(usage.completion_tokens || 0);
         totalTokens = Number(usage.total_tokens || (promptTokens + completionTokens));
-        reasoningSteps.push({
+        var llmStep = {
+          id: fdId_('step'),
           stepTitle: 'Ответ модели',
           toolNameRu: model,
           thought: 'Запрос выполнен через ' + baseUrl,
           outcome: totalTokens + ' ток.',
           durationMs: new Date().getTime() - started,
-        });
+        };
+        reasoningSteps.push(llmStep);
+        sseEvents.push({ type: 'step', step: llmStep });
       } else {
         status = 'error';
         replyText = 'Ошибка API (' + code + '): ' + rawText.slice(0, 320);
@@ -955,6 +1336,11 @@ function fdSendMessage(payload) {
   var durationSec = fdRoundSec_(new Date().getTime() - started);
   var costUsd = fdCalcCostUsd_(model, promptTokens, completionTokens);
   var costRub = fdUsdToRub_(costUsd);
+
+  var deltas = fdSplitIntoDeltas_(replyText, 28);
+  for (var d = 0; d < deltas.length; d++) {
+    sseEvents.push({ type: 'delta', delta: deltas[d] });
+  }
 
   var assistantMsg = {
     id: fdId_('msg'),
@@ -992,24 +1378,55 @@ function fdSendMessage(payload) {
     costUsd: costUsd,
   });
 
-  return {
-    chat: chatObj,
-    messages: msgs,
+  sseEvents.push({
+    type: status === 'error' ? 'error' : 'done',
+    userMessage: userMsg,
     assistantMessage: assistantMsg,
+    chat: chatObj,
+    mutatedState: false,
+  });
+
+  return { status: 200, isSse: true, sseEvents: sseEvents };
+}
+
+function fdHandleFormAction_(chatId, formId, body) {
+  var action = body && body.action === 'cancel' ? 'cancel' : 'submit';
+  var values = (body && body.values) || {};
+  var msgs = fdReadJson_('fd_msgs_' + chatId, []);
+  var updated = null;
+  for (var i = 0; i < msgs.length; i++) {
+    if (msgs[i].form && msgs[i].form.formId === formId) {
+      msgs[i].form.submitted = action === 'submit';
+      msgs[i].form.cancelled = action === 'cancel';
+      msgs[i].form.submittedValues = values;
+      updated = msgs[i];
+      break;
+    }
+  }
+  var reply = {
+    id: fdId_('msg'),
+    chatId: chatId,
+    role: 'assistant',
+    createdAt: fdNowIso_(),
+    content: action === 'cancel' ? 'Действие отменено.' : 'Форма обработана.',
   };
+  msgs.push(reply);
+  fdWriteJson_('fd_msgs_' + chatId, msgs);
+  return fdOk_({ updatedMessage: updated, replyMessage: reply, mutatedState: false });
 }
 
 // ---------------------------------------------------------------------------
 // Google Calendar (Native CalendarApp)
 // ---------------------------------------------------------------------------
 
-function fdGetCalendarEvents() {
+function fdGetCalendarEventsRange_(timeMin, timeMax) {
   try {
     var cal = CalendarApp.getDefaultCalendar();
-    var start = new Date();
-    start.setHours(0, 0, 0, 0);
-    var end = new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000);
-    var events = cal.getEvents(start, end).slice(0, 40).map(function (ev) {
+    var start = timeMin ? new Date(timeMin) : new Date();
+    var end = timeMax ? new Date(timeMax) : new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000);
+    if (isNaN(start.getTime())) start = new Date();
+    if (isNaN(end.getTime())) end = new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000);
+    var events = cal.getEvents(start, end).slice(0, 120).map(function (ev) {
       return {
         id: ev.getId(),
         summary: ev.getTitle() || '(без названия)',
@@ -1018,15 +1435,16 @@ function fdGetCalendarEvents() {
         start: ev.getStartTime().toISOString(),
         end: ev.getEndTime().toISOString(),
         allDay: ev.isAllDayEvent(),
+        colorId: ev.getColor() || '',
       };
     });
-    return { events: events, error: '' };
+    return { configured: true, events: events };
   } catch (err) {
-    return { events: [], error: err && err.message ? err.message : String(err) };
+    return { configured: true, events: [], error: err && err.message ? err.message : String(err) };
   }
 }
 
-function fdCreateCalendarEvent(payload) {
+function fdCreateCalendarEventApi_(payload) {
   var title = String(payload.summary || '').trim();
   if (!title) throw new Error('Укажите название события');
   var start = new Date(payload.start);
@@ -1035,7 +1453,7 @@ function fdCreateCalendarEvent(payload) {
     throw new Error('Некорректные дата или время');
   }
   var cal = CalendarApp.getDefaultCalendar();
-  cal.createEvent(title, start, end, {
+  var ev = cal.createEvent(title, start, end, {
     description: String(payload.description || ''),
     location: String(payload.location || ''),
   });
@@ -1046,62 +1464,90 @@ function fdCreateCalendarEvent(payload) {
     toolsCalledRu: ['Google Календарь'],
     status: 'success',
   });
-  return fdGetCalendarEvents();
+  return {
+    event: {
+      id: ev.getId(),
+      summary: ev.getTitle(),
+      description: ev.getDescription() || '',
+      location: ev.getLocation() || '',
+      start: ev.getStartTime().toISOString(),
+      end: ev.getEndTime().toISOString(),
+      allDay: ev.isAllDayEvent(),
+    },
+  };
+}
+
+function fdDeleteCalendarEvent_(eventId) {
+  var cal = CalendarApp.getDefaultCalendar();
+  var ev = cal.getEventById(eventId);
+  if (ev) {
+    ev.deleteEvent();
+  }
+  fdAddLog_({
+    module: 'calendar',
+    actionType: 'Удаление события',
+    decisionSummary: 'Удалено событие ' + eventId,
+    toolsCalledRu: ['Google Календарь'],
+    status: 'info',
+  });
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------
-// Documents & Google Docs/Sheets/Slides Import
+// Documents & Google Docs/Sheets/Slides
 // ---------------------------------------------------------------------------
 
-function fdAddDocument(payload) {
-  var title = String(payload.title || '').trim();
-  var content = String(payload.content || '').trim();
-  var sourceUrl = String(payload.sourceUrl || '').trim();
-  var sourceType = payload.sourceType || 'text';
-
-  if (sourceUrl && /^https:\/\/docs\.google\.com\//i.test(sourceUrl)) {
-    if (sourceUrl.indexOf('/document/') >= 0) {
-      var doc = DocumentApp.openByUrl(sourceUrl);
-      if (!title) title = doc.getName();
-      content = doc.getBody().getText();
-      sourceType = 'google_doc';
-    } else if (sourceUrl.indexOf('/spreadsheets/') >= 0) {
-      var ss = SpreadsheetApp.openByUrl(sourceUrl);
-      if (!title) title = ss.getName();
-      var sheets = ss.getSheets().slice(0, 5);
-      content = sheets.map(function (sh) {
-        return '## ' + sh.getName() + '\n' + sh.getDataRange().getDisplayValues().slice(0, 60).map(function (r) {
-          return r.join(' | ');
-        }).join('\n');
-      }).join('\n\n');
-      sourceType = 'google_sheet';
-    } else if (sourceUrl.indexOf('/presentation/') >= 0) {
-      var pres = SlidesApp.openByUrl(sourceUrl);
-      if (!title) title = pres.getName();
-      content = pres.getSlides().map(function (sl, idx) {
-        var txt = sl.getShapes().map(function (sh) {
-          try { return sh.getText().asString().trim(); } catch (e) { return ''; }
-        }).filter(Boolean).join('\n');
-        return 'Слайд ' + (idx + 1) + ':\n' + txt;
-      }).join('\n\n');
-      sourceType = 'google_slide';
-    }
+function fdReadGoogleUrl_(sourceUrl) {
+  var title = '';
+  var content = '';
+  var sourceType = 'google_doc';
+  if (sourceUrl.indexOf('/document/') >= 0) {
+    var doc = DocumentApp.openByUrl(sourceUrl);
+    title = doc.getName();
+    content = doc.getBody().getText();
+    sourceType = 'google_doc';
+  } else if (sourceUrl.indexOf('/spreadsheets/') >= 0) {
+    var ss = SpreadsheetApp.openByUrl(sourceUrl);
+    title = ss.getName();
+    var sheets = ss.getSheets().slice(0, 5);
+    content = sheets.map(function (sh) {
+      return '## ' + sh.getName() + '\n' + sh.getDataRange().getDisplayValues().slice(0, 60).map(function (r) {
+        return r.join(' | ');
+      }).join('\n');
+    }).join('\n\n');
+    sourceType = 'google_sheet';
+  } else if (sourceUrl.indexOf('/presentation/') >= 0) {
+    var pres = SlidesApp.openByUrl(sourceUrl);
+    title = pres.getName();
+    content = pres.getSlides().map(function (sl, idx) {
+      var txt = sl.getShapes().map(function (sh) {
+        try { return sh.getText().asString().trim(); } catch (e) { return ''; }
+      }).filter(Boolean).join('\n');
+      return 'Слайд ' + (idx + 1) + ':\n' + txt;
+    }).join('\n\n');
+    sourceType = 'google_slide';
+  } else {
+    throw new Error('Поддерживаются ссылки Google Docs, Sheets и Slides');
   }
+  return { title: title, content: content, sourceType: sourceType };
+}
 
-  if (!title) title = 'Документ';
-  if (!content) throw new Error('Содержимое документа пустое');
-
-  var docs = fdReadJson_('fd_docs', []);
+function fdCreateDocumentApi_(payload) {
+  var title = String(payload.title || '').trim() || 'Новый документ';
+  var content = String(payload.content || '').trim();
   var now = fdNowIso_();
   var item = {
     id: fdId_('doc'),
     title: title,
-    sourceType: sourceType,
-    sourceUrl: sourceUrl,
-    content: content.slice(0, 12000),
+    sourceType: payload.sourceType || 'text',
+    sourceUrl: payload.sourceUrl || '',
+    content: content.slice(0, 14000),
+    richHtml: payload.richHtml || '',
+    chunkCount: fdEstimateChunks_(content),
     createdAt: now,
     updatedAt: now,
   };
+  var docs = fdReadJson_('fd_docs', []);
   docs.unshift(item);
   fdWriteJson_('fd_docs', docs);
   fdAddLog_({
@@ -1111,54 +1557,201 @@ function fdAddDocument(payload) {
     toolsCalledRu: ['База знаний (RAG)'],
     status: 'success',
   });
-  return { documents: docs };
+  return { document: item, ragChunkCount: fdChunkCount_() };
 }
 
-function fdDeleteDocument(docId) {
+function fdUploadDocumentsApi_(payload) {
+  var files = Array.isArray(payload.files) ? payload.files : [];
+  if (files.length === 0) {
+    return fdErr_(400, 'В Apps Script поддерживается загрузка текстовых файлов (.txt, .md, .csv, .json).');
+  }
+  var docs = fdReadJson_('fd_docs', []);
+  var added = [];
+  var now = fdNowIso_();
+  for (var i = 0; i < files.length; i++) {
+    var f = files[i] || {};
+    var content = String(f.content || '').slice(0, 14000);
+    if (!content.trim()) continue;
+    var item = {
+      id: fdId_('doc'),
+      title: String(f.name || 'Документ').trim(),
+      sourceType: 'file',
+      mimeType: String(f.type || 'text/plain'),
+      content: content,
+      chunkCount: fdEstimateChunks_(content),
+      createdAt: now,
+      updatedAt: now,
+    };
+    docs.unshift(item);
+    added.push(item);
+  }
+  fdWriteJson_('fd_docs', docs);
+  if (added.length === 0) {
+    return fdErr_(400, 'Не удалось прочитать текстовое содержимое загруженных файлов.');
+  }
+  return fdOk_({ documents: added, ragChunkCount: fdChunkCount_() });
+}
+
+function fdImportGoogleLinkApi_(payload) {
+  var url = String(payload.url || '').trim();
+  if (!/^https:\/\/docs\.google\.com\//i.test(url)) {
+    throw new Error('Укажите ссылку формата https://docs.google.com/...');
+  }
+  var loaded = fdReadGoogleUrl_(url);
+  var now = fdNowIso_();
+  var item = {
+    id: fdId_('doc'),
+    title: loaded.title || 'Google Документ',
+    sourceType: loaded.sourceType,
+    sourceUrl: url,
+    content: loaded.content.slice(0, 14000),
+    chunkCount: fdEstimateChunks_(loaded.content),
+    lastSyncedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  };
+  var docs = fdReadJson_('fd_docs', []);
+  docs.unshift(item);
+  fdWriteJson_('fd_docs', docs);
+  fdAddLog_({
+    module: 'documents',
+    actionType: 'Импорт Google Docs/Sheets/Slides',
+    decisionSummary: 'Импортирован: ' + item.title,
+    toolsCalledRu: ['Google Workspace', 'База знаний (RAG)'],
+    status: 'success',
+  });
+  return { document: item, ragChunkCount: fdChunkCount_() };
+}
+
+function fdSyncDocumentApi_(docId) {
+  var docs = fdReadJson_('fd_docs', []);
+  for (var i = 0; i < docs.length; i++) {
+    if (docs[i].id === docId) {
+      if (!docs[i].sourceUrl) throw new Error('У документа нет ссылки Google для синхронизации');
+      var loaded = fdReadGoogleUrl_(docs[i].sourceUrl);
+      var now = fdNowIso_();
+      docs[i].title = loaded.title || docs[i].title;
+      docs[i].content = loaded.content.slice(0, 14000);
+      docs[i].chunkCount = fdEstimateChunks_(docs[i].content);
+      docs[i].lastSyncedAt = now;
+      docs[i].updatedAt = now;
+      fdWriteJson_('fd_docs', docs);
+      return { document: docs[i], ragChunkCount: fdChunkCount_() };
+    }
+  }
+  throw new Error('Документ не найден');
+}
+
+function fdUpdateDocumentApi_(docId, payload) {
+  var docs = fdReadJson_('fd_docs', []);
+  for (var i = 0; i < docs.length; i++) {
+    if (docs[i].id === docId) {
+      if (typeof payload.title === 'string' && payload.title.trim()) docs[i].title = payload.title.trim();
+      if (typeof payload.content === 'string') docs[i].content = payload.content.slice(0, 14000);
+      docs[i].chunkCount = fdEstimateChunks_(docs[i].content);
+      docs[i].updatedAt = fdNowIso_();
+      fdWriteJson_('fd_docs', docs);
+      return { document: docs[i], ragChunkCount: fdChunkCount_() };
+    }
+  }
+  throw new Error('Документ не найден');
+}
+
+function fdDeleteDocumentApi_(docId) {
   var docs = fdReadJson_('fd_docs', []).filter(function (d) { return d.id !== docId; });
   fdWriteJson_('fd_docs', docs);
-  return { documents: docs };
+  return { ragChunkCount: fdChunkCount_() };
 }
 
 // ---------------------------------------------------------------------------
 // Meetings
 // ---------------------------------------------------------------------------
 
-function fdAddMeeting(payload) {
-  var title = String(payload.title || '').trim() || 'Встреча';
-  var transcript = String(payload.transcript || '').trim();
-  if (!transcript) throw new Error('Вставьте текст расшифровки встречи');
+function fdUploadMeetingsApi_(payload) {
+  var files = Array.isArray(payload.files) ? payload.files : [];
+  var errors = Array.isArray(payload.errors) ? payload.errors.slice() : [];
   var meetings = fdReadJson_('fd_meetings', []);
+  var suggested = fdReadJson_('fd_suggested', []);
+  var addedMeetings = [];
   var now = fdNowIso_();
-  var lines = transcript.split(/\n+/).map(function (l) { return l.trim(); }).filter(Boolean);
-  var summary = lines.slice(0, 3).join(' ').slice(0, 320);
-  var item = {
-    id: fdId_('mtg'),
-    title: title,
-    startedAt: now,
-    summary: summary,
-    transcript: transcript.slice(0, 12000),
-    createdAt: now,
-  };
-  meetings.unshift(item);
+
+  for (var i = 0; i < files.length; i++) {
+    var f = files[i] || {};
+    var transcript = String(f.content || '').trim();
+    if (!transcript) continue;
+    var lines = transcript.split(/\n+/).map(function (l) { return l.trim(); }).filter(Boolean);
+    var summary = lines.slice(0, 3).join(' ').slice(0, 360);
+    var title = String(f.name || 'Встреча').replace(/\.(txt|md|vtt|srt)$/i, '');
+    var mtg = {
+      id: fdId_('mtg'),
+      title: title,
+      startedAt: now,
+      durationLabel: 'Расшифровка',
+      mediaType: 'transcript',
+      fileName: String(f.name || 'transcript.txt'),
+      summary: summary,
+      transcript: transcript.slice(0, 14000),
+      keyDecisions: lines.filter(function (l) { return /(решили|договорились|нужно|задача|todo|action)/i.test(l); }).slice(0, 6),
+      suggestedTaskIds: [],
+      proposedDocSpecs: [],
+      chunkCount: fdEstimateChunks_(transcript),
+      createdAt: now,
+    };
+    var taskLines = lines.filter(function (l) { return /(нужно|сделать|подготовить|отправить|проверить|todo|action)/i.test(l); }).slice(0, 3);
+    taskLines.forEach(function (tl) {
+      var st = {
+        id: fdId_('sug'),
+        meetingId: mtg.id,
+        meetingTitle: mtg.title,
+        title: tl.replace(/^[-*•\d.)\s]+/, '').slice(0, 110),
+        description: 'Из расшифровки встречи: ' + mtg.title,
+        suggestedProject: 'Входящие',
+        priority: 2,
+        dueDate: '',
+        status: 'pending',
+        sourceType: 'meeting',
+      };
+      suggested.unshift(st);
+      mtg.suggestedTaskIds.push(st.id);
+    });
+    meetings.unshift(mtg);
+    addedMeetings.push(mtg);
+  }
+
   fdWriteJson_('fd_meetings', meetings);
-  fdAddLog_({
-    module: 'meetings',
-    actionType: 'Сохранение встречи',
-    decisionSummary: 'Добавлена расшифровка: ' + title,
-    status: 'success',
+  fdWriteJson_('fd_suggested', suggested);
+
+  if (addedMeetings.length === 0) {
+    return fdErr_(400, errors.join('; ') || 'В Apps Script поддерживаются текстовые расшифровки (.txt, .md, .vtt, .srt). Для аудио/видео используйте Node.js-сервер.', { errors: errors });
+  }
+
+  var mtgChatMsgs = fdReadJson_('fd_msgs_tool-meetings', []);
+  mtgChatMsgs.push({
+    id: fdId_('msg'),
+    chatId: 'tool-meetings',
+    role: 'assistant',
+    createdAt: now,
+    content: 'Обработано встреч: ' + addedMeetings.length + '. Новые материалы добавлены в базу знаний и список предлагаемых задач.',
   });
-  return { meetings: meetings };
+  fdWriteJson_('fd_msgs_tool-meetings', mtgChatMsgs);
+
+  return fdOk_({
+    meetings: addedMeetings,
+    suggestedTasks: suggested,
+    meetingsChatMessages: mtgChatMsgs,
+    ragChunkCount: fdChunkCount_(),
+    errors: errors,
+  });
 }
 
-function fdDeleteMeeting(id) {
+function fdDeleteMeetingApi_(id) {
   var meetings = fdReadJson_('fd_meetings', []).filter(function (m) { return m.id !== id; });
   fdWriteJson_('fd_meetings', meetings);
-  return { meetings: meetings };
+  return { ragChunkCount: fdChunkCount_() };
 }
 
 // ---------------------------------------------------------------------------
-// Todoist Integration
+// Todoist Unified API v1 & Suggested Tasks
 // ---------------------------------------------------------------------------
 
 function fdSaveTodoist(payload) {
@@ -1176,6 +1769,35 @@ function fdSaveTodoist(payload) {
   return { settings: fdGetPublicSettings_() };
 }
 
+function fdTodoistList_(token, pathPrefix) {
+  var all = [];
+  var cursor = null;
+  var guard = 0;
+  do {
+    var sep = pathPrefix.indexOf('?') >= 0 ? '&' : '?';
+    var url = FD_TODOIST_BASE + pathPrefix + sep + 'limit=200' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+    var resp = UrlFetchApp.fetch(url, {
+      method: 'get',
+      headers: { Authorization: 'Bearer ' + token },
+      muteHttpExceptions: true,
+    });
+    var code = resp.getResponseCode();
+    if (code < 200 || code >= 300) {
+      throw new Error('Todoist API (' + code + '): ' + resp.getContentText().slice(0, 180));
+    }
+    var json = JSON.parse(resp.getContentText() || '{}');
+    if (Array.isArray(json)) {
+      all = all.concat(json);
+      cursor = null;
+    } else {
+      if (Array.isArray(json.results)) all = all.concat(json.results);
+      cursor = json.next_cursor || null;
+    }
+    guard += 1;
+  } while (cursor && guard < 10);
+  return all;
+}
+
 function fdVerifyTodoist(payload) {
   var s = fdGetSettingsRaw_();
   var token = (payload && typeof payload.token === 'string' && payload.token.trim())
@@ -1191,18 +1813,11 @@ function fdVerifyTodoist(payload) {
     return { ok: false, message: s.todoistVerifyMessage, settings: fdGetPublicSettings_() };
   }
   try {
-    var resp = UrlFetchApp.fetch('https://api.todoist.com/rest/v2/projects', {
-      method: 'get',
-      headers: { Authorization: 'Bearer ' + token },
-      muteHttpExceptions: true,
-    });
-    var ok = resp.getResponseCode() >= 200 && resp.getResponseCode() < 300;
-    s.todoistVerified = ok;
-    s.todoistVerifyMessage = ok
-      ? 'Todoist подключён'
-      : 'Ошибка ' + resp.getResponseCode() + ': ' + resp.getContentText().slice(0, 160);
+    var projects = fdTodoistList_(token, '/projects');
+    s.todoistVerified = true;
+    s.todoistVerifyMessage = 'Todoist подключён (проектов: ' + projects.length + ')';
     fdWriteJson_('fd_settings', s);
-    return { ok: ok, message: s.todoistVerifyMessage, settings: fdGetPublicSettings_() };
+    return { ok: true, message: s.todoistVerifyMessage, settings: fdGetPublicSettings_() };
   } catch (err) {
     s.todoistVerified = false;
     s.todoistVerifyMessage = err && err.message ? err.message : String(err);
@@ -1211,34 +1826,30 @@ function fdVerifyTodoist(payload) {
   }
 }
 
-function fdGetTodoistTasks() {
+function fdGetTodoistData_() {
   var token = fdGetSecret_('todoist');
-  if (!token) return { tasks: [], projects: [], connected: false };
-  var pResp = UrlFetchApp.fetch('https://api.todoist.com/rest/v2/projects', {
-    method: 'get',
-    headers: { Authorization: 'Bearer ' + token },
-    muteHttpExceptions: true,
-  });
-  var tResp = UrlFetchApp.fetch('https://api.todoist.com/rest/v2/tasks', {
-    method: 'get',
-    headers: { Authorization: 'Bearer ' + token },
-    muteHttpExceptions: true,
-  });
-  return {
-    connected: tResp.getResponseCode() >= 200 && tResp.getResponseCode() < 300,
-    projects: pResp.getResponseCode() === 200 ? JSON.parse(pResp.getContentText()) : [],
-    tasks: tResp.getResponseCode() === 200 ? JSON.parse(tResp.getContentText()) : [],
-  };
+  if (!token) return { configured: false, projects: [], tasks: [] };
+  try {
+    return {
+      configured: true,
+      projects: fdTodoistList_(token, '/projects'),
+      tasks: fdTodoistList_(token, '/tasks'),
+    };
+  } catch (err) {
+    return { configured: true, projects: [], tasks: [], error: err && err.message ? err.message : String(err) };
+  }
 }
 
-function fdCreateTodoistTask(payload) {
+function fdCreateTodoistTask_(payload) {
   var token = fdGetSecret_('todoist');
   if (!token) throw new Error('Подключите токен Todoist в Настройках');
   var content = String(payload.content || '').trim();
   if (!content) throw new Error('Укажите текст задачи');
   var body = { content: content, priority: Number(payload.priority || 1) };
-  if (payload.dueDate) body.due_date = String(payload.dueDate);
-  var resp = UrlFetchApp.fetch('https://api.todoist.com/rest/v2/tasks', {
+  if (payload.description) body.description = String(payload.description);
+  if (payload.project_id) body.project_id = String(payload.project_id);
+  if (payload.due_date) body.due_date = String(payload.due_date);
+  var resp = UrlFetchApp.fetch(FD_TODOIST_BASE + '/tasks', {
     method: 'post',
     contentType: 'application/json',
     headers: { Authorization: 'Bearer ' + token },
@@ -1246,25 +1857,78 @@ function fdCreateTodoistTask(payload) {
     muteHttpExceptions: true,
   });
   if (resp.getResponseCode() < 200 || resp.getResponseCode() >= 300) {
-    throw new Error('Ошибка Todoist: ' + resp.getContentText().slice(0, 180));
+    throw new Error('Ошибка Todoist (' + resp.getResponseCode() + '): ' + resp.getContentText().slice(0, 180));
   }
+  var task = JSON.parse(resp.getContentText());
   fdAddLog_({ module: 'tasks', actionType: 'Создание задачи', decisionSummary: content, toolsCalledRu: ['Todoist'], status: 'success' });
-  return fdGetTodoistTasks();
+  return { task: task };
 }
 
-function fdCompleteTodoistTask(taskId) {
+function fdToggleTodoistTask_(taskId, complete) {
   var token = fdGetSecret_('todoist');
   if (!token) throw new Error('Подключите токен Todoist');
-  UrlFetchApp.fetch('https://api.todoist.com/rest/v2/tasks/' + encodeURIComponent(taskId) + '/close', {
+  var action = complete ? 'close' : 'reopen';
+  var resp = UrlFetchApp.fetch(FD_TODOIST_BASE + '/tasks/' + encodeURIComponent(taskId) + '/' + action, {
     method: 'post',
     headers: { Authorization: 'Bearer ' + token },
     muteHttpExceptions: true,
   });
-  return fdGetTodoistTasks();
+  if (resp.getResponseCode() < 200 || resp.getResponseCode() >= 300) {
+    throw new Error('Ошибка Todoist (' + resp.getResponseCode() + ')');
+  }
+  return { ok: true };
+}
+
+function fdDeleteTodoistTask_(taskId) {
+  var token = fdGetSecret_('todoist');
+  if (!token) throw new Error('Подключите токен Todoist');
+  UrlFetchApp.fetch(FD_TODOIST_BASE + '/tasks/' + encodeURIComponent(taskId), {
+    method: 'delete',
+    headers: { Authorization: 'Bearer ' + token },
+    muteHttpExceptions: true,
+  });
+  return { ok: true };
+}
+
+function fdCreateFromSuggested_(sugId, payload) {
+  var list = fdReadJson_('fd_suggested', []);
+  var target = null;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === sugId) {
+      target = list[i];
+      break;
+    }
+  }
+  if (!target) throw new Error('Предлагаемая задача не найдена');
+  var createdTask = fdCreateTodoistTask_({
+    content: (payload && payload.title) || target.title,
+    description: (payload && payload.description) || target.description,
+    project_id: payload && payload.projectId ? payload.projectId : undefined,
+    priority: (payload && payload.priority) || target.priority || 1,
+    due_date: (payload && payload.dueDate) || target.dueDate || undefined,
+  }).task;
+  target.status = 'created';
+  target.createdTaskId = createdTask && createdTask.id;
+  fdWriteJson_('fd_suggested', list);
+  return { suggestedTask: target, createdTask: createdTask };
+}
+
+function fdDismissSuggested_(sugId) {
+  var list = fdReadJson_('fd_suggested', []);
+  var target = null;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === sugId) {
+      list[i].status = 'dismissed';
+      target = list[i];
+      break;
+    }
+  }
+  fdWriteJson_('fd_suggested', list);
+  return { suggestedTask: target };
 }
 
 // ---------------------------------------------------------------------------
-// Telegram Integration
+// Telegram Bot API
 // ---------------------------------------------------------------------------
 
 function fdSaveTelegram(payload) {
@@ -1324,18 +1988,35 @@ function fdVerifyTelegram(payload) {
   }
 }
 
-function fdSyncTelegramUpdates() {
+function fdGetTelegramState_(chatIdParam) {
+  var groups = fdReadJson_('fd_tg_groups', []);
+  var msgsByChat = fdReadJson_('fd_tg_msgs', {});
+  var selected = chatIdParam !== undefined && chatIdParam !== '' ? Number(chatIdParam) : (groups[0] ? groups[0].chatId : null);
+  var messages = selected !== null ? (msgsByChat[String(selected)] || []) : [];
+  return {
+    configured: Boolean(fdGetSecret_('telegram')),
+    groups: groups,
+    selectedChatId: selected,
+    messages: messages,
+    suggestedTasks: fdReadJson_('fd_suggested', []),
+    ragChunkCount: fdChunkCount_(),
+  };
+}
+
+function fdSyncTelegramApi_(payload) {
   var token = fdGetSecret_('telegram');
-  if (!token) throw new Error('Подключите токен Telegram-бота в Настройках');
+  if (!token) return { ok: false, error: 'Подключите токен Telegram-бота в Настройках' };
   var s = fdGetSettingsRaw_();
   var offset = Number(s.telegramUpdateOffset || 0);
   var resp = UrlFetchApp.fetch(
     'https://api.telegram.org/bot' + encodeURIComponent(token) + '/getUpdates?offset=' + offset + '&timeout=0',
     { method: 'get', muteHttpExceptions: true }
   );
-  var json = JSON.parse(resp.getContentText());
+  var json = JSON.parse(resp.getContentText() || '{}');
   var groups = fdReadJson_('fd_tg_groups', []);
   var msgsByChat = fdReadJson_('fd_tg_msgs', {});
+  var newCount = 0;
+  var discovered = 0;
   if (json && json.ok && Array.isArray(json.result)) {
     json.result.forEach(function (u) {
       if (u.update_id >= offset) offset = u.update_id + 1;
@@ -1345,20 +2026,37 @@ function fdSyncTelegramUpdates() {
       var key = String(cid);
       var existing = groups.filter(function (g) { return g.chatId === cid; })[0];
       if (!existing) {
-        existing = { chatId: cid, title: msg.chat.title || msg.chat.username || msg.chat.first_name || ('Chat ' + cid), messageCount: 0 };
+        existing = {
+          chatId: cid,
+          title: msg.chat.title || msg.chat.username || msg.chat.first_name || ('Chat ' + cid),
+          username: msg.chat.username || '',
+          type: msg.chat.type || 'group',
+          discoveredAt: fdNowIso_(),
+          messageCount: 0,
+          indexedChunkCount: 0,
+        };
         groups.push(existing);
+        discovered += 1;
       }
       if (!msgsByChat[key]) msgsByChat[key] = [];
       if (msg.text) {
+        var created = new Date((msg.date || Math.floor(Date.now() / 1000)) * 1000).toISOString();
         msgsByChat[key].push({
           id: fdId_('tgm'),
+          chatId: cid,
+          messageId: msg.message_id || 0,
           senderName: (msg.from && (msg.from.first_name || msg.from.username)) || 'User',
+          senderUsername: (msg.from && msg.from.username) || '',
+          fromBot: Boolean(msg.from && msg.from.is_bot),
           text: msg.text,
-          createdAt: new Date((msg.date || Math.floor(Date.now() / 1000)) * 1000).toISOString(),
+          createdAt: created,
         });
         if (msgsByChat[key].length > 50) msgsByChat[key] = msgsByChat[key].slice(-50);
         existing.messageCount = msgsByChat[key].length;
+        existing.indexedChunkCount = Math.ceil(existing.messageCount / 5);
+        existing.lastMessageAt = created;
         existing.lastMessagePreview = msg.text.slice(0, 80);
+        newCount += 1;
       }
     });
     s.telegramUpdateOffset = offset;
@@ -1366,30 +2064,98 @@ function fdSyncTelegramUpdates() {
     fdWriteJson_('fd_tg_groups', groups);
     fdWriteJson_('fd_tg_msgs', msgsByChat);
   }
-  return { groups: groups, messages: msgsByChat };
+  var sel = (payload && payload.chatId) ? Number(payload.chatId) : (groups[0] ? groups[0].chatId : null);
+  return {
+    ok: true,
+    newMessagesCount: newCount,
+    discoveredGroupsCount: discovered,
+    groups: groups,
+    selectedChatId: sel,
+    messages: sel !== null ? (msgsByChat[String(sel)] || []) : [],
+    suggestedTasks: fdReadJson_('fd_suggested', []),
+    ragChunkCount: fdChunkCount_(),
+  };
 }
 
-function fdSendTelegramMessage(chatId, text) {
+function fdAnalyzeTelegramGroup_(chatIdStr) {
+  var cid = Number(chatIdStr);
+  var groups = fdReadJson_('fd_tg_groups', []);
+  var msgsByChat = fdReadJson_('fd_tg_msgs', {});
+  var messages = msgsByChat[String(cid)] || [];
+  var suggested = fdReadJson_('fd_suggested', []);
+  var grp = groups.filter(function (g) { return g.chatId === cid; })[0];
+  var proposed = [];
+  messages.slice(-20).forEach(function (m) {
+    if (m.fromBot || m.analyzedForTasks) return;
+    if (/(нужно|сделать|подготовить|отправить|проверить|надо|todo|задач)/i.test(m.text)) {
+      var st = {
+        id: fdId_('sug'),
+        meetingId: 'tg-' + cid,
+        meetingTitle: (grp && grp.title) || ('Telegram ' + cid),
+        title: m.text.slice(0, 110),
+        description: 'Из сообщения от ' + m.senderName + ': ' + m.text,
+        suggestedProject: 'Входящие',
+        priority: 2,
+        dueDate: '',
+        status: 'pending',
+        sourceType: 'telegram',
+        telegramChatId: cid,
+        telegramMessageId: m.messageId,
+      };
+      suggested.unshift(st);
+      proposed.push(st);
+      m.analyzedForTasks = true;
+      m.linkedSuggestedTaskId = st.id;
+    }
+  });
+  fdWriteJson_('fd_tg_msgs', msgsByChat);
+  fdWriteJson_('fd_suggested', suggested);
+  return {
+    ok: true,
+    proposedTasks: proposed,
+    groups: groups,
+    messages: messages,
+    suggestedTasks: suggested,
+    ragChunkCount: fdChunkCount_(),
+  };
+}
+
+function fdSendTelegramGroup_(chatIdStr, payload) {
   var token = fdGetSecret_('telegram');
-  if (!token) throw new Error('Подключите токен Telegram-бота');
+  if (!token) return { ok: false, error: 'Подключите токен Telegram-бота в Настройках' };
+  var cid = Number(chatIdStr);
+  var text = String((payload && payload.text) || '').trim();
+  if (!text) return { ok: false, error: 'Пустое сообщение' };
   var resp = UrlFetchApp.fetch('https://api.telegram.org/bot' + encodeURIComponent(token) + '/sendMessage', {
     method: 'post',
     contentType: 'application/json',
-    payload: JSON.stringify({ chat_id: chatId, text: String(text || '') }),
+    payload: JSON.stringify({ chat_id: cid, text: text }),
     muteHttpExceptions: true,
   });
-  var json = JSON.parse(resp.getContentText());
+  var json = JSON.parse(resp.getContentText() || '{}');
   if (!json || !json.ok) {
-    throw new Error((json && json.description) || 'Не удалось отправить сообщение');
+    return { ok: false, error: (json && json.description) || 'Не удалось отправить сообщение' };
   }
-  return { ok: true };
-}
-
-// ---------------------------------------------------------------------------
-// Logs
-// ---------------------------------------------------------------------------
-
-function fdClearLogs() {
-  fdWriteJson_('fd_logs', []);
-  return { logs: [] };
+  var groups = fdReadJson_('fd_tg_groups', []);
+  var msgsByChat = fdReadJson_('fd_tg_msgs', {});
+  var key = String(cid);
+  if (!msgsByChat[key]) msgsByChat[key] = [];
+  var now = fdNowIso_();
+  msgsByChat[key].push({
+    id: fdId_('tgm'),
+    chatId: cid,
+    messageId: (json.result && json.result.message_id) || 0,
+    senderName: 'Bot',
+    fromBot: true,
+    text: text,
+    createdAt: now,
+  });
+  fdWriteJson_('fd_tg_msgs', msgsByChat);
+  return {
+    ok: true,
+    groups: groups,
+    messages: msgsByChat[key],
+    suggestedTasks: fdReadJson_('fd_suggested', []),
+    ragChunkCount: fdChunkCount_(),
+  };
 }
