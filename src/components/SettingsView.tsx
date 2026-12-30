@@ -10,7 +10,9 @@ import {
   ExternalLink,
   KeyRound,
   Loader2,
+  Pencil,
   Phone,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -143,18 +145,43 @@ export function SettingsView({
     detectApiProvider(settings.openaiBaseUrl || DEFAULT_OPENAI_BASE_URL),
   );
   const [baseUrlExpandOpen, setBaseUrlExpandOpen] = useState(false);
-  const [mcpExpandOpen, setMcpExpandOpen] = useState(false);
+  const [mcpEnabled, setMcpEnabled] = useState(() =>
+    Boolean(settings.openaiMcpServerUrl?.trim() || settings.hasMcpAuthToken),
+  );
+  const currentUsdToRub =
+    typeof settings.usdToRubRate === 'number' &&
+    Number.isFinite(settings.usdToRubRate) &&
+    settings.usdToRubRate > 0
+      ? settings.usdToRubRate
+      : 80;
+  const [editingRate, setEditingRate] = useState(false);
+  const [rateDraft, setRateDraft] = useState(currentUsdToRub.toFixed(2));
+  const [rateBusy, setRateBusy] = useState(false);
+  const [rateError, setRateError] = useState('');
+  useEffect(() => {
+    if (!editingRate) {
+      setRateDraft(currentUsdToRub.toFixed(2));
+    }
+  }, [currentUsdToRub, editingRate]);
+
   const [collapsedSections, setCollapsedSections] = useState<
     Record<SettingsSectionId, boolean>
-  >({
-    credentials: true,
-    integrations: true,
-    openai: true,
-    todoist: true,
-    telegram: true,
-    google: true,
-    stt: true,
-    call: true,
+  >(() => {
+    const missingAnyCredential =
+      !settings.hasOpenaiKey ||
+      !settings.hasTodoistToken ||
+      !settings.hasTelegramToken ||
+      !settings.googleConnected;
+    return {
+      credentials: !missingAnyCredential,
+      integrations: true,
+      openai: settings.hasOpenaiKey,
+      todoist: settings.hasTodoistToken,
+      telegram: settings.hasTelegramToken,
+      google: settings.googleConnected,
+      stt: true,
+      call: true,
+    };
   });
   const toggleSection = (id: SettingsSectionId) => {
     setCollapsedSections((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -536,8 +563,8 @@ export function SettingsView({
           apiKey: openaiToken.trim() || undefined,
           openaiBaseUrl: targetBaseUrl,
           openaiCheckModel: effectiveCheckModel,
-          mcpServerUrl,
-          mcpAuthToken: mcpAuthToken.trim() || undefined,
+          mcpServerUrl: mcpEnabled ? mcpServerUrl : '',
+          mcpAuthToken: mcpEnabled ? mcpAuthToken.trim() || undefined : undefined,
         }),
       });
       const data = (await res.json()) as { settings?: SettingsStatus; error?: string };
@@ -559,7 +586,7 @@ export function SettingsView({
       setOpenaiToken('');
       setMcpAuthToken('');
       setOpenaiStatusText(
-        mcpServerUrl.trim()
+        mcpEnabled && mcpServerUrl.trim()
           ? language === 'ru'
             ? 'Параметры подключения API и MCP-сервера сохранены на сервере'
             : 'API and MCP server settings saved on the server'
@@ -571,6 +598,40 @@ export function SettingsView({
       onLogRefresh();
     } finally {
       setOpenaiBusy(false);
+    }
+  };
+
+  const handleSaveCurrencyRate = async () => {
+    const parsed = Number(rateDraft.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100000) {
+      setRateError(
+        language === 'ru'
+          ? 'Введите число от 0.01 до 100000'
+          : 'Enter a number between 0.01 and 100000',
+      );
+      return;
+    }
+    setRateBusy(true);
+    setRateError('');
+    try {
+      const res = await fetch('/api/settings/currency-rate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ usdToRubRate: parsed }),
+      });
+      const data = (await res.json()) as { settings?: SettingsStatus; error?: string };
+      if (!res.ok || !data.settings) {
+        setRateError(
+          data.error ||
+            (language === 'ru' ? 'Не удалось сохранить курс' : 'Failed to save rate'),
+        );
+        return;
+      }
+      onSettingsUpdated(data.settings);
+      setEditingRate(false);
+      onLogRefresh();
+    } finally {
+      setRateBusy(false);
     }
   };
 
@@ -588,8 +649,8 @@ export function SettingsView({
           apiKey: openaiToken.trim() || undefined,
           openaiBaseUrl: targetBaseUrl,
           checkModel: effectiveCheckModel,
-          mcpServerUrl,
-          mcpAuthToken: mcpAuthToken.trim() || undefined,
+          mcpServerUrl: mcpEnabled ? mcpServerUrl : '',
+          mcpAuthToken: mcpEnabled ? mcpAuthToken.trim() || undefined : undefined,
         }),
       });
       const data = (await res.json()) as {
@@ -1123,7 +1184,7 @@ export function SettingsView({
       </div>
 
       {/* 2-Column Settings Body */}
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 overflow-y-auto p-6 pb-12">
         <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
           {/* LEFT COLUMN: Доступы */}
           <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-5">
@@ -1338,34 +1399,34 @@ export function SettingsView({
                           </p>
                         </div>
 
-                        {/* Nested Inner Collapsible Expand (borderless): MCP Server & Bearer Token */}
-                        <div className="pt-1">
-                          <button
-                            type="button"
-                            data-testid="mcp-expand-toggle"
-                            aria-expanded={mcpExpandOpen}
-                            onClick={() => setMcpExpandOpen((prev) => !prev)}
-                            className="w-full py-1.5 flex items-center justify-between gap-2 text-left text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
+                        {/* Checkbox-gated MCP Server & Bearer Token */}
+                        <div className="pt-1.5 border-t border-slate-200/70 dark:border-slate-800/70">
+                          <label
+                            htmlFor="mcp-enabled-checkbox"
+                            className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none"
                           >
+                            <input
+                              id="mcp-enabled-checkbox"
+                              data-testid="mcp-enabled-checkbox"
+                              type="checkbox"
+                              checked={mcpEnabled}
+                              onChange={(e) => setMcpEnabled(e.target.checked)}
+                              className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 accent-blue-600 cursor-pointer"
+                            />
                             <span>
                               {language === 'ru'
-                                ? 'MCP-сервер и Bearer-токен'
-                                : 'MCP server & Bearer token'}
+                                ? 'Подключить MCP-сервер'
+                                : 'Enable MCP server'}
                             </span>
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-normal text-slate-400 shrink-0">
-                              {mcpServerUrl.trim() && (
-                                <span>{language === 'ru' ? 'указан' : 'configured'}</span>
-                              )}
-                              {mcpExpandOpen ? (
-                                <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-                              ) : (
-                                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                              )}
-                            </span>
-                          </button>
+                            {mcpEnabled && mcpServerUrl.trim() && (
+                              <span className="text-[11px] font-normal text-slate-400">
+                                ({language === 'ru' ? 'указан' : 'configured'})
+                              </span>
+                            )}
+                          </label>
 
-                          {mcpExpandOpen && (
-                            <div className="pt-2 space-y-2.5">
+                          {mcpEnabled && (
+                            <div className="pt-2.5 space-y-2.5">
                               <div>
                                 <label
                                   htmlFor="mcp-server-url-input"
@@ -2439,14 +2500,112 @@ export function SettingsView({
           data-testid="settings-summary-bar"
           className="max-w-3xl mx-auto mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs"
         >
-          <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
-            <div className="text-slate-500 dark:text-slate-400">
-              {language === 'ru' ? 'Конвертация цен' : 'Currency conversion'}
+          {editingRate ? (
+            <div
+              data-testid="currency-rate-editor"
+              className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-blue-500 ring-2 ring-blue-500/15 text-center space-y-1.5"
+            >
+              <div className="text-slate-500 dark:text-slate-400">
+                {language === 'ru' ? 'Конвертация цен (1 USD)' : 'Currency conversion (1 USD)'}
+              </div>
+              <div className="flex items-center justify-center gap-1.5">
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  max="100000"
+                  autoFocus
+                  data-testid="currency-rate-input"
+                  value={rateDraft}
+                  disabled={rateBusy}
+                  onChange={(e) => {
+                    setRateDraft(e.target.value);
+                    if (rateError) setRateError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSaveCurrencyRate();
+                    } else if (e.key === 'Escape') {
+                      setEditingRate(false);
+                      setRateDraft(currentUsdToRub.toFixed(2));
+                      setRateError('');
+                    }
+                  }}
+                  className="w-24 px-2 py-1 text-center font-mono tabular-nums text-xs font-semibold rounded-md border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500"
+                />
+                <span className="font-mono text-[11px] text-slate-500">RUB</span>
+                <button
+                  type="button"
+                  disabled={rateBusy}
+                  aria-label={language === 'ru' ? 'Сохранить курс' : 'Save rate'}
+                  onClick={() => void handleSaveCurrencyRate()}
+                  className="p-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white cursor-pointer disabled:opacity-60"
+                >
+                  {rateBusy ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Check className="w-3 h-3" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={rateBusy}
+                  aria-label={language === 'ru' ? 'Отмена' : 'Cancel'}
+                  onClick={() => {
+                    setEditingRate(false);
+                    setRateDraft(currentUsdToRub.toFixed(2));
+                    setRateError('');
+                  }}
+                  className="p-1 rounded-md border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+              {rateError && (
+                <div className="text-[10px] text-red-600 dark:text-red-400">
+                  {rateError}
+                </div>
+              )}
             </div>
-            <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-1">
-              1 USD = 80.00 RUB
-            </div>
-          </div>
+          ) : (
+            <button
+              type="button"
+              data-testid="currency-rate-card"
+              aria-label={
+                language === 'ru'
+                  ? 'Изменить курс конвертации'
+                  : 'Edit conversion rate'
+              }
+              onClick={() => {
+                setRateDraft(currentUsdToRub.toFixed(2));
+                setRateError('');
+                setEditingRate(true);
+              }}
+              className="relative group w-full p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-center transition-colors cursor-pointer"
+            >
+              <Pencil className="w-3 h-3 absolute top-2.5 right-2.5 text-slate-300 dark:text-slate-600 opacity-100 group-hover:opacity-0 group-focus-visible:opacity-0 transition-opacity duration-150" />
+              <div className="text-slate-500 dark:text-slate-400">
+                {language === 'ru' ? 'Конвертация цен' : 'Currency conversion'}
+              </div>
+              <div className="mt-1 flex justify-center">
+                <div className="inline-flex items-center px-2.5 py-0.5 -my-0.5 rounded-full font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 bg-transparent group-hover:bg-slate-100 dark:group-hover:bg-slate-800/80 group-focus-visible:bg-slate-100 dark:group-focus-visible:bg-slate-800/80 transition-colors duration-150">
+                  <span>1 USD =</span>
+                  <span className="inline-block mx-0.5 px-1.5 py-0.5 -my-0.5 rounded-md border border-transparent bg-transparent group-hover:bg-white dark:group-hover:bg-slate-900 group-hover:border-slate-300 dark:group-hover:border-slate-600 group-focus-visible:bg-white dark:group-focus-visible:bg-slate-900 group-focus-visible:border-slate-300 dark:group-focus-visible:border-slate-600 transition-colors duration-150">
+                    {currentUsdToRub.toFixed(2)}
+                  </span>
+                  <span>RUB</span>
+                </div>
+              </div>
+              <span
+                role="tooltip"
+                className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-2 z-20 whitespace-nowrap rounded-md bg-slate-900 dark:bg-slate-700 px-2.5 py-1 text-[11px] font-medium text-white shadow-md opacity-0 translate-y-0.5 group-hover:opacity-100 group-hover:translate-y-0 group-focus-visible:opacity-100 group-focus-visible:translate-y-0 transition-all duration-150"
+              >
+                <span className="absolute left-1/2 -translate-x-1/2 -top-1 w-2 h-2 rotate-45 bg-slate-900 dark:bg-slate-700" />
+                {language === 'ru' ? 'Изменить курс' : 'Edit rate'}
+              </span>
+            </button>
+          )}
           <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
             <div className="text-slate-500 dark:text-slate-400">
               {language === 'ru' ? 'Активная речь (STT)' : 'Active speech (STT)'}

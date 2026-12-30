@@ -356,12 +356,10 @@ export default function App() {
   };
 
   const handleViewModeChange = (mode: ActiveViewMode) => {
-    markActivelyWorking();
     setViewMode(mode);
   };
 
   const handleLeftTabChange = (tab: LeftTab) => {
-    markActivelyWorking();
     setLeftTab(tab);
     setViewMode('workspace');
     if (tab === 'chats') {
@@ -389,7 +387,6 @@ export default function App() {
   };
 
   const handleSelectChat = (chatId: string) => {
-    markActivelyWorking();
     lastGeneralChatIdRef.current = chatId;
     setActiveChatId(chatId);
     setLeftTab('chats');
@@ -397,7 +394,6 @@ export default function App() {
   };
 
   const handleSelectTool = (toolId: ToolContextId) => {
-    markActivelyWorking();
     const targetId = `tool-${toolId}`;
     lastToolChatIdRef.current = targetId;
     setActiveChatId(targetId);
@@ -406,7 +402,6 @@ export default function App() {
   };
 
   const handleCreateChat = async () => {
-    markActivelyWorking();
     const res = await fetch('/api/chats', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -462,7 +457,7 @@ export default function App() {
 
   const handleDraftChange = useCallback(
     (chatId: string, value: string) => {
-      if (value.trim().length > 0) {
+      if (value.length > 0) {
         markActivelyWorking();
       }
       setDraftsByChatId((prev) => {
@@ -491,7 +486,6 @@ export default function App() {
   );
 
   const handleSelectModel = (model: DialogModelId) => {
-    markActivelyWorking();
     modelPrefsTouchedRef.current = true;
     const restoredEffort = resolveReasoningForModel(
       model,
@@ -504,7 +498,6 @@ export default function App() {
   };
 
   const handleReasoningChange = (effort: ReasoningEffort) => {
-    markActivelyWorking();
     modelPrefsTouchedRef.current = true;
     const normalized = normalizeReasoningForModel(
       effort,
@@ -524,7 +517,6 @@ export default function App() {
   const handleSendMessage = async (text: string, targetChatId?: string) => {
     const resolvedChatId = targetChatId || activeChatId;
     if (!resolvedChatId) return;
-    markActivelyWorking();
     const tempUserId = `temp-user-${Date.now()}`;
     const tempAssistantId = `temp-stream-${Date.now()}`;
     const optimisticMsg: ChatMessage = {
@@ -788,7 +780,6 @@ export default function App() {
     values?: Record<string, string | number | boolean>,
   ) => {
     if (!activeChatId) return;
-    markActivelyWorking();
     const res = await fetch(
       `/api/chats/${encodeURIComponent(activeChatId)}/forms/${encodeURIComponent(formId)}`,
       {
@@ -848,12 +839,6 @@ export default function App() {
     clearCallError,
     toggleCall,
   } = useLiveCall({ callModel: activeCallModel, language });
-
-  useEffect(() => {
-    if (callState !== 'idle') {
-      markActivelyWorking();
-    }
-  }, [callState, markActivelyWorking]);
 
   if (loading || !settings) {
     return (
@@ -976,6 +961,7 @@ export default function App() {
           <AdminLogsView
             language={language}
             logs={logs}
+            usdToRubRate={settings.usdToRubRate}
             onRefresh={refreshLogsOnly}
             onClearLogs={handleClearLogs}
             onBack={() => setViewMode('workspace')}
@@ -1066,8 +1052,6 @@ export default function App() {
 
             {/* Right Workspace Column (~62% remaining) */}
             <main
-              onPointerDown={markActivelyWorking}
-              onFocusCapture={markActivelyWorking}
               className="flex-1 min-w-0 h-full overflow-hidden bg-white dark:bg-slate-900"
             >
               {activeChat?.kind === 'tool' && activeChat.toolId === 'tasks' ? (

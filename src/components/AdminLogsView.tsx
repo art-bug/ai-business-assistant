@@ -23,6 +23,7 @@ import type { DecisionCostLogEntry, Language } from '../types';
 interface AdminLogsViewProps {
   language: Language;
   logs: DecisionCostLogEntry[];
+  usdToRubRate?: number;
   onRefresh: () => void;
   onClearLogs: () => Promise<void>;
   onBack: () => void;
@@ -113,10 +114,16 @@ function toLocalDateKey(isoTimestamp: string): string {
 export function AdminLogsView({
   language,
   logs,
+  usdToRubRate = 80,
   onRefresh,
   onClearLogs,
   onBack,
 }: AdminLogsViewProps) {
+  const effectiveRate =
+    Number.isFinite(usdToRubRate) && usdToRubRate > 0 ? usdToRubRate : 80;
+  const rateDisplay = Number.isInteger(effectiveRate)
+    ? String(effectiveRate)
+    : effectiveRate.toFixed(2);
   const isRu = language === 'ru';
   const moduleLabels = isRu ? MODULE_LABELS_RU : MODULE_LABELS_EN;
   const statusLabels = isRu ? STATUS_LABELS_RU : STATUS_LABELS_EN;
@@ -312,7 +319,7 @@ export function AdminLogsView({
       sec += l.durationSec;
       usd += l.costUsd;
     }
-    const rub = Math.round(usd * 80 * 100) / 100;
+    const rub = Math.round(usd * effectiveRate * 100) / 100;
     return {
       count: filteredAndSorted.length,
       tokens,
@@ -322,7 +329,7 @@ export function AdminLogsView({
       usd,
       rub,
     };
-  }, [filteredAndSorted]);
+  }, [filteredAndSorted, effectiveRate]);
 
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) {
@@ -369,8 +376,8 @@ export function AdminLogsView({
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {isRu
-                ? 'Сквозной аудит действий агента, событий, времени (0.1 с) и затрат в ₽ (1 $ = 80 ₽)'
-                : 'Unified audit of agent decisions, events, latency (0.1 s), and cost in RUB ($1 = 80 RUB)'}
+                ? `Сквозной аудит действий агента, событий, времени (0.1 с) и затрат в ₽ (1 $ = ${rateDisplay} ₽)`
+                : `Unified audit of agent decisions, events, latency (0.1 s), and cost in RUB ($1 = ${rateDisplay} RUB)`}
             </p>
           </div>
         </div>
@@ -429,7 +436,7 @@ export function AdminLogsView({
 
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            {isRu ? 'Расходы (курс 1 $ = 80 ₽)' : 'Cost ($1 = 80 RUB)'}
+            {isRu ? `Расходы (курс 1 $ = ${rateDisplay} ₽)` : `Cost ($1 = ${rateDisplay} RUB)`}
           </div>
           <div className="font-mono tabular-nums text-xl font-semibold text-orange-600 dark:text-orange-400 mt-1">
             {formatRub(totals.rub)}

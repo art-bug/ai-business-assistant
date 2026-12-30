@@ -342,7 +342,11 @@ export function LeftSidebar({
                           setMenuChatId(isMenuOpen ? null : chat.id);
                         }}
                         aria-label="Chat options"
-                        className="p-1 ml-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0 cursor-pointer opacity-70 group-hover:opacity-100 transition-opacity duration-150"
+                        className={`p-1 ml-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0 cursor-pointer transition-opacity duration-150 ${
+                          isMenuOpen
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                        }`}
                       >
                         <MoreVertical className="w-3.5 h-3.5" />
                       </button>

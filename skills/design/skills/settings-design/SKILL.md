@@ -24,8 +24,9 @@ div.flex-1.min-w-0.h-full.flex.flex-col.overflow-hidden.bg-slate-50.dark:bg-slat
         └── Модель звонка
 ```
 
-**Ключевой принцип компоновки:**
-- Обе глобальные карточки и **все вложенные подразделы по умолчанию свёрнуты** (`collapsedSections` = `true` для всех ключей). При открытии пользователь видит чистый, компактный обзор без длинной простыни форм.
+**Ключевые принципы компоновки:**
+- **Авто-раскрытие незаданных доступов:** при входе в настройки глобальный блок «Доступы» автоматически **раскрывается**, если не задан хотя бы один доступ (`!hasOpenaiKey || !hasTodoistToken || !hasTelegramToken || !googleConnected`), и автоматически раскрываются **именно незаданные** подразделы внутри него. Настроенные подразделы стартуют свёрнутыми; если настроены все 4 доступа, свёрнут и сам блок «Доступы».
+- **Правый глобальный блок** («Параметры моделей и интеграций») и все его подразделы по умолчанию **всегда свёрнуты**.
 - `items-start` у сетки гарантирует, что раскрытие одной колонки не растягивает соседнюю.
 - Сводная полоса из 3 карточек всегда выровнена **строго по центру** (`max-w-3xl mx-auto`) **под** обоими глобальными блоками.
 
@@ -58,19 +59,26 @@ div.flex-1.min-w-0.h-full.flex.flex-col.overflow-hidden.bg-slate-50.dark:bg-slat
 
 ---
 
-## 4. Состав колонок
+## 4. Структура блока API токена
 
-### Левая колонка — «Доступы»
-Счётчик подключений справа (`X/4`). Подразделы:
-1. **Токен OpenAI / API:** поле секретного токена, кнопки `Сохранить` и `Проверить`, выпадающий список «Модель для проверки токена» (строго модели выбранного провайдера, без изменения самого провайдера при смене модели проверки), ниже безрамочный аккордеон «Провайдер и адрес API (Base URL)» и вложенный блок MCP-сервера.
-2. **Todoist:** токен + `Сохранить` / `Проверить` + статус.
-3. **Telegram:** токен бота + `Сохранить` / `Проверить` + имя/`@username` бота после проверки.
-4. **Google Calendar:** Client ID, Client Secret, поле только для чтения с эффективным Callback URL + кнопка копирования и явной подписью, что URL добавляется опционально в разделе `Authorized redirect URIs` Google Cloud Console.
+Внутри левой колонки «Доступы» (счётчик подключений `X/4` справа в шапке блока) **блок токена OpenAI / API** имеет строго следующую структуру сверху вниз:
 
-### Правая колонка — «Параметры моделей и интеграций»
-Сводка справа: `<Активная STT> · <Модель звонка>`. Подразделы:
-1. **Серверная речь (STT):** радио-группа из 2 карточек (`grid-cols-1 sm:grid-cols-2 gap-2.5`) для выбора движка (локальный / API), выбор режима источника подключения (`По умолчанию` / `<Провайдер>` / `Кастомный`) + поле Base URL + (если режим ≠ `default`) отдельный токен.
-2. **Модель звонка (Live Call):** переключатель модели звонка, где **каждая модель хранит собственные независимые черновик, сохранённый `endpointMode`, `baseUrl`, отдельный токен и статус проверки**. Акцентные кнопки и фокус внутри блока звонка используют изумрудный цвет (`bg-emerald-600 hover:bg-emerald-700`, `focus:border-emerald-500`), согласованный с кнопкой «Позвонить» в верхней шапке.
+1. **Заголовок-аккордеон:** `text-xs font-semibold text-slate-800 dark:text-slate-200`, справа сводка текущего провайдера (`text-[11px] text-slate-500 truncate max-w-[160px]`) и стрелка `ChevronDown` / `ChevronUp` (`w-3.5 h-3.5`).
+2. **Строка ввода токена и действий (`flex flex-wrap items-center gap-2`):**
+   - Поле `type="password"`: `flex-1 min-w-[140px] px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono outline-none focus:border-blue-500`. При уже сохранённом токене — плейсхолдер `•••••••••••• (введите новый для замены)`.
+   - Кнопка `Сохранить` (вторичная): `px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium shrink-0`.
+   - Кнопка `Проверить` (основная): `inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shrink-0` (во время запроса добавляется `Loader2 w-3 h-3 animate-spin`).
+3. **Модель для проверки токена (`space-y-1.5`):**
+   - Подпись `text-[11px] font-medium text-slate-600 dark:text-slate-400`.
+   - Выпадающий список `<select>`: `w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-medium outline-none focus:border-blue-500 cursor-pointer`. Содержит строго модели выбранного провайдера и при смене не меняет самого провайдера.
+4. **Безрамочный аккордеон «Провайдер и адрес API (Base URL)» (`rounded-lg bg-slate-50/80 dark:bg-slate-950/60 overflow-hidden`):**
+   - Шапка-кнопка `w-full px-3 py-2 flex items-center justify-between gap-2 text-xs font-medium hover:bg-slate-100/80 dark:hover:bg-slate-900/70`; справа имя провайдера и шеврон.
+   - Внутри (`px-3 pb-3 pt-1 space-y-3`):
+     - `<select>` провайдера (`bg-white dark:bg-slate-900`).
+     - `<input type="url">` для Base URL (`font-mono bg-white dark:bg-slate-900`) + поясняющий текст `text-[11px] text-slate-400`.
+     - **Блок MCP-сервера по флажку (`pt-1.5 border-t border-slate-200/70 dark:border-slate-800/70`):** чекбокс `accent-blue-600 w-3.5 h-3.5` с подписью «Подключить MCP-сервер» (и пометкой `(указан)`, если URL заполнен). Поля «MCP-сервер (URL, необязательно)» и «Bearer-токен MCP (необязательно)» отображаются **только когда флажок отмечен**; изначально флажок включён, если URL или Bearer-токен MCP уже сохранены.
+5. **Пояснительный абзац (`text-[11px] text-slate-500 dark:text-slate-400`):** указывает имя модели эхо-проверки и поведение при подключённом MCP-сервере.
+6. **Inline-статус проверки:** `CheckCircle2` (`emerald-600`) / `XCircle` (`red-600`) / нейтральный текст с `break-words`.
 
 ---
 
@@ -95,20 +103,27 @@ div.flex-1.min-w-0.h-full.flex.flex-col.overflow-hidden.bg-slate-50.dark:bg-slat
 
 ---
 
-## 6. Нижняя центрированная сводка
+## 6. Нижняя центрированная плашка сводки (`settings-summary-bar`)
 
-- Контейнер: `max-w-3xl mx-auto mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs`.
-- Каждая мини-карточка: `p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center`.
-- Подпись: `text-slate-500 dark:text-slate-400`.
-- Значение: `font-mono font-semibold text-slate-900 dark:text-slate-100 mt-1` (`tabular-nums` для курса валюты).
+- **Расположение и сетка:** `max-w-3xl mx-auto mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs` — выровнена строго по горизонтальному центру **под** обоими глобальными блоками.
+- **Состав (3 равноширинные карточки):**
+  1. **«Конвертация цен» (редактируемая по клику, с минимальной подсказкой):**
+     - *Режим просмотра (кнопка-карточка):* визуально повторяет соседние карточки (`relative group w-full p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-center transition-colors cursor-pointer`), без третьей строки и без пунктирной рамки.
+     - В правом верхнем углу карточки размещается бледная мини-иконка `Pencil` (`w-3 h-3 absolute top-2.5 right-2.5 text-slate-300 dark:text-slate-600`), которая не сдвигает центрированный текст и **плавно пропадает при наведении/фокусе** (`group-hover:opacity-0 group-focus-visible:opacity-0`).
+     - Внутри 2 строки: заголовок `text-slate-500 dark:text-slate-400` и значение `1 USD = XX.XX RUB` (`font-mono tabular-nums font-semibold mt-1`). При наведении вся строка курса получает мягкую округлую плашку (`rounded-full bg-slate-100 dark:bg-slate-800/80`), число выделяется рамкой-полем (`rounded-md bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600`), а **снизу под карточкой** появляется тёмная всплывающая подсказка «Изменить курс» (`bg-slate-900 dark:bg-slate-700 text-white text-[11px] rounded-md shadow-md`).
+     - *Режим редактирования (по клику):* `p-3 rounded-xl bg-white dark:bg-slate-900 border border-blue-500 ring-2 ring-blue-500/15 text-center space-y-1.5`; внутри числовой `<input type="number" step="0.01">` (`w-24 font-mono tabular-nums text-center`) + подпись `RUB` + кнопки сохранения (`Check`, `bg-blue-600 text-white`) и отмены (`X`, outlined), поддержка `Enter` / `Escape`, ошибка валидации под полем (`text-[10px] text-red-600`).
+  2. **«Активная речь (STT)» (только чтение):** `p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center`; подпись `text-slate-500 dark:text-slate-400` и значение `font-mono font-semibold mt-1`.
+  3. **«Модель звонка» (только чтение):** та же структура карточки, подпись и название активной модели звонка `font-mono font-semibold mt-1`.
 
 ---
 
 ## 7. Чеклист качества для настроек
 
-- [ ] Все глобальные и вложенные секции свёрнуты по умолчанию.
+- [ ] Если доступы не заданы — блок «Доступы» и незаданные подразделы внутри раскрываются автоматически при заходе; правый блок свёрнут по умолчанию.
+- [ ] Блок MCP-сервера внутри настроек API токена скрыт/показан по флажку (checkbox).
+- [ ] Карточка «Конвертация цен» в нижней плашке повторяет стиль соседних карточек: иконка `Pencil` в углу пропадает при наведении, строка курса подсвечивается округлой плашкой с рамкой-полем вокруг числа, снизу появляется тёмная всплывашка «Изменить курс».
 - [ ] Сохранённые секреты никогда не подставляются в `value` полей на клиенте.
 - [ ] Сетка `items-start`, чтобы раскрытие одной колонки не создавало пустого пространства в другой.
 - [ ] Для разных вариантов модели звонка поддерживаются полностью раздельные состояния (черновик + сохранённые настройки).
 - [ ] Когда выбран не дефолтный `endpointMode`, явно показано поле отдельного токена и подпись, что общий токен не используется.
-- [ ] Сводная полоса из 3 карточек выровнена по центру под двумя глобальными блоками.
+- [ ] Нижняя плашка из 3 карточек выровнена по горизонтальному центру под двумя глобальными блоками.

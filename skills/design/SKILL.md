@@ -80,23 +80,25 @@ description: Common design system and UI architecture skill for high-density AI 
 ## 4. Каркас приложения (App Shell)
 
 ### Верхняя шапка (`HeaderBar`)
-- Фиксированная высота `h-12 shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4`.
+- Фиксированная высота `h-12` (`48px`), `shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4`.
 - **Слева:** название приложения + разделитель `/` (`text-slate-300 dark:text-slate-700`) + обрезаемый (`truncate`) заголовок текущего раздела/чата.
 - **Справа (`gap-2.5 shrink-0`):**
-  1. Кнопка звонка (`emerald-100` в простое, `red-100` в активном звонке с моноширинным таймером `MM:SS`).
-  2. Сегментный переключатель языка `RU | EN` внутри `rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5`; активный сегмент — `bg-blue-600 text-white rounded-md shadow-xs`.
-  3. Кнопка переключения темы с иконками `Sun` (`text-orange-400`) / `Moon` (`text-blue-600`).
+  1. **Кнопка звонка:** `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer`; иконка `Phone` / `PhoneOff` — `w-3.5 h-3.5 shrink-0`; таймер — `font-mono tabular-nums text-[11px] opacity-90`. Цвет: `emerald-100` в простое, `red-100` в активном звонке.
+  2. **Сегментный переключатель языка `RU | EN`:** контейнер `inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5`; каждая кнопка-сегмент — `px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer`; активный сегмент — `bg-blue-600 text-white shadow-xs`.
+  3. **Кнопка переключения темы:** `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer`; иконка `Sun` (`text-orange-400`) / `Moon` (`text-blue-600`) — `w-3.5 h-3.5`.
 
 ### Трёхколоночная рабочая область
 Контейнер `flex-1 min-h-0 flex overflow-hidden relative`:
 
 1. **Левая панель (`LeftSidebar`):**
    - Поддерживает три состояния: полная ширина (изменяется перетаскиванием), свёрнута полностью (`0px`), **icon rail** фиксированной ширины **`64px`** (`ICON_RAIL_WIDTH_PX = 64`).
+   - **Триггер авто-сворачивания в icon rail:** панель сворачивается в иконки **строго когда пользователь начинает вводить текст в каком-либо чате** (`onDraftChange` при `value.length > 0`). Обычные клики по вкладкам, выбору чатов, инструментов, переходу в Настройки/Админку, нажатия внутри рабочей области или запуск звонка **не** сворачивают панель автоматически.
    - **Плавность без рывков:** переход ширины `transition-[width] duration-[240ms] ease-[cubic-bezier(0.16,1,0.3,1)]`; во время ручного ресайза (`isResizing`) — `transition-none`.
    - **Раскрытие в режиме icon rail:** тонкая сенсорная зона у самого левого края (`w-2`, `x = 0..8px`), чтобы наведение на иконки внутри рейла не вызывало случайного раскрытия. Drawer выезжает поверх контента через GPU-композицию (`transform: translateX(0|-100%)`, `opacity`, `willChange: 'transform, opacity'`, `220ms cubic-bezier(0.16, 1, 0.3, 1)`), не вызывая reflow соседних колонок.
    - **Структура панели:**
      - Верх: сегментный переключатель вкладок `Чаты | Инструменты`.
      - Центр: прокручиваемый список (`overflow-y-auto`, в рейле с `[scrollbar-width:thin]`, при пустом списке — `overflow-hidden`). **Позиция прокрутки (`scrollTop` + `atBottom`) синхронизируется** между полной панелью, рейлом и выдвижным drawer.
+     - **Скрытые точки меню в списке чатов:** кнопка с иконкой `MoreVertical` (`w-3.5 h-3.5`, `p-1 ml-1 rounded`) **полностью скрыта по умолчанию** (`opacity-0`) и плавно появляется (`transition-opacity duration-150`) только при наведении на строку (`group-hover:opacity-100`), фокусе с клавиатуры (`focus-visible:opacity-100`) или пока меню этого чата открыто (`opacity-100`).
      - Низ области списка чатов: кнопка «Новый чат» (`border border-dashed border-blue-500/50 text-blue-600`).
      - Футер панели: две равноширинные кнопки `Админка` (активная — `bg-orange-600 text-white`) и `Настройки` (активная — `bg-blue-600 text-white`).
 2. **Вертикальные ресайзеры с кнопками сворачивания:**
@@ -106,8 +108,15 @@ description: Common design system and UI architecture skill for high-density AI 
    - При пустом чате вертикальная прокрутка отключается.
    - Пузыри сообщений `rounded-xl px-3 py-2 text-xs leading-relaxed` (`max-w-[94%]`); пользователь — `bg-blue-600 text-white`, ассистент — нейтральная карточка с раскрываемыми шагами рассуждений.
    - Курсор потокового ввода: `w-1.5 h-3.5 bg-blue-600 dark:bg-blue-400 animate-pulse`.
-   - Нижний композер: `rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2 focus-within:border-blue-500`.
-   - Всплывающие поповеры выбора модели и уровня рассуждений раскрываются **вверх** (`bottom-full left-0 right-0 mb-2`), с `rounded-xl bg-white dark:bg-slate-900 shadow-2xl`.
+   - Нижний композер: `relative rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2 focus-within:border-blue-500 transition-colors`.
+   - **Выбор модели в чате (стилистика и структура):**
+     - *Кнопка-триггер* в нижней панели композера (`border-t border-slate-200/70 dark:border-slate-800/80 pt-1.5 mt-1`): `inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] font-medium min-w-0 max-w-full cursor-pointer`; слева `Cpu w-3 h-3 text-slate-400`, название модели с `truncate`, справа `ChevronDown w-3 h-3 opacity-60`. Открытое состояние: `bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-slate-100`; в покое: `text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/80`.
+     - *Поповер вверх:* `absolute bottom-full left-0 right-0 mb-2 rounded-xl border border-slate-200 dark:border-slate-700/90 bg-white dark:bg-slate-900 shadow-2xl py-1.5 z-40`.
+     - *Шапка поповера:* `px-3 py-1 flex items-center justify-between gap-2`; слева `text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500`, справа счётчик `text-[10px] font-mono tabular-nums text-slate-400`.
+     - *Поиск (при > 10 моделей):* `px-2 pb-1.5`, иконка `Search w-3 h-3 text-slate-400` слева, поле `w-full pl-7 pr-2.5 py-1 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 focus:border-blue-500`.
+     - *Список (`max-h-64 overflow-y-auto px-1 space-y-1`):* при нескольких провайдерах модели объединяются в сворачиваемые группы (`rounded-lg overflow-hidden`, заголовок `bg-slate-50/80 dark:bg-slate-800/50 px-2.5 py-1.5` с `ChevronDown`/`ChevronRight w-3 h-3`, названием `text-[11px] font-semibold`, синей точкой `w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400` если в группе активная модель, и счётчиком `font-mono tabular-nums text-[10px] text-slate-400`). При поиске группы раскрываются автоматически.
+     - *Строка модели (`role="option"`):* `w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left`; внутри 2 строки: название (`text-xs font-medium truncate`) и описание/уровень (`text-[10px] text-slate-400 dark:text-slate-500 truncate`). Активная строка: `bg-slate-100 dark:bg-slate-800` + `Check w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0`.
+   - **Переключатель рассуждений (рядом с моделью):** такой же компактный триггер `px-1.5 py-1 rounded-md text-[11px] font-medium` и поповер вверх `rounded-xl shadow-2xl p-3 space-y-2.5` (ползунок с сеткой уровней для OpenAI или адаптивный список режимов для других провайдеров).
 4. **Правая рабочая область (`<main>`):**
    - `flex-1 min-w-0 h-full overflow-hidden bg-white dark:bg-slate-900`.
    - Для адаптации внутренних карточек и тулбаров к ширине колонки используются container queries (`@container`, `@[540px]:...`).

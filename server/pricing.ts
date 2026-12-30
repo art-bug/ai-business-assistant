@@ -1,4 +1,17 @@
-export const USD_TO_RUB = 80;
+export const DEFAULT_USD_TO_RUB = 80;
+export const USD_TO_RUB = DEFAULT_USD_TO_RUB;
+let activeUsdToRub = DEFAULT_USD_TO_RUB;
+
+export function getUsdToRubRate(): number {
+  return activeUsdToRub;
+}
+
+export function setUsdToRubRate(rate: number): number {
+  if (Number.isFinite(rate) && rate > 0 && rate <= 100000) {
+    activeUsdToRub = Math.round(rate * 100) / 100;
+  }
+  return activeUsdToRub;
+}
 
 interface ModelRate {
   inputPer1M: number;
@@ -92,7 +105,7 @@ export function calculateWhisperCostUsd(durationSec: number): number {
 }
 
 export function convertUsdToRub(costUsd: number): number {
-  return Math.round(costUsd * USD_TO_RUB * 100) / 100;
+  return Math.round(costUsd * activeUsdToRub * 100) / 100;
 }
 
 export function roundDurationSec(ms: number): number {

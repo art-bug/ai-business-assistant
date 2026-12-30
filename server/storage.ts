@@ -93,6 +93,7 @@ export interface StoredSettings {
   googleClientId: string;
   googleRedirectUri: string;
   googleVerified: boolean;
+  usdToRubRate?: number;
   googleVerifyMessage: string;
   secrets: StoredSecrets;
 }
@@ -873,6 +874,7 @@ function createSeedDatabase(): { db: WorkspaceDatabase; chunks: RagChunk[] } {
       telegramUpdateOffset: 0,
       googleClientId: envGoogleId,
       googleRedirectUri: effectiveRedirect,
+      usdToRubRate: 80,
       googleVerified: false,
       googleVerifyMessage: '',
       secrets: {
@@ -1508,6 +1510,12 @@ class WorkspaceStore {
       googleClientId: google.clientId,
       hasGoogleClientSecret: Boolean(google.clientSecret),
       googleRedirectUri: google.redirectUri,
+      usdToRubRate:
+        typeof this.db.settings.usdToRubRate === 'number' &&
+        Number.isFinite(this.db.settings.usdToRubRate) &&
+        this.db.settings.usdToRubRate > 0
+          ? this.db.settings.usdToRubRate
+          : 80,
       googleConnected: Boolean(google.accessToken || google.refreshToken) && this.db.settings.googleVerified,
       googleVerifyMessage: this.db.settings.googleVerifyMessage,
       effectiveCallbackUrl,

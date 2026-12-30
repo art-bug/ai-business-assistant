@@ -355,4 +355,5 @@ export interface SettingsStatus {
   googleConnected: boolean;
   googleVerifyMessage: string;
   effectiveCallbackUrl: string;
+  usdToRubRate?: number;
 }

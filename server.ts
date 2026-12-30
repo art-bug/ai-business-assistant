@@ -36,7 +36,7 @@ import {
   verifyWhisperOpenAiToken,
 } from './server/integrations.ts';
 import { extractTextFromUploadedFile } from './server/parsers.ts';
-import { convertUsdToRub, roundDurationSec } from './server/pricing.ts';
+import { convertUsdToRub, getUsdToRubRate, roundDurationSec, setUsdToRubRate } from './server/pricing.ts';
 import { indexContentIntoRag, searchRagChunks } from './server/rag.ts';
 import { getNemotronStatus, startNemotronDownload } from './server/nemotron.ts';
 import { encryptSecret, store } from './server/storage.ts';
@@ -91,6 +91,8 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true }));
+
+  setUsdToRubRate(store.getPublicSettingsStatus().usdToRubRate ?? getUsdToRubRate());
 
   registerTelegramAiBridge({
     handleBotMessage: handleTelegramDirectBotMessage,
@@ -265,6 +267,20 @@ async function startServer() {
         db.settings.reasoningByModel[cleanModel] = reasoningEffort;
       }
     }
+    store.saveDb();
+    res.json({ settings: store.getPublicSettingsStatus() });
+  });
+
+  app.post('/api/settings/currency-rate', (req, res) => {
+    const raw = (req.body as { usdToRubRate?: unknown })?.usdToRubRate;
+    const rate = typeof raw === 'number' ? raw : Number(raw);
+    if (!Number.isFinite(rate) || rate <= 0 || rate > 100000) {
+      res.status(400).json({ error: 'Укажите корректный курс USD → RUB (от 0.01 до 100000)' });
+      return;
+    }
+    const normalized = setUsdToRubRate(rate);
+    const db = store.getDb();
+    db.settings.usdToRubRate = normalized;
     store.saveDb();
     res.json({ settings: store.getPublicSettingsStatus() });
   });
