@@ -74,7 +74,7 @@ div.flex-1.min-w-0.h-full.flex.flex-col.overflow-hidden.bg-slate-50.dark:bg-slat
 4. **Безрамочный аккордеон «Провайдер и адрес API (Base URL)» (`rounded-lg bg-slate-50/80 dark:bg-slate-950/60 overflow-hidden`):**
    - Шапка-кнопка `w-full px-3 py-2 flex items-center justify-between gap-2 text-xs font-medium hover:bg-slate-100/80 dark:hover:bg-slate-900/70`; справа имя провайдера и шеврон.
    - Внутри (`px-3 pb-3 pt-1 space-y-3`):
-     - `<select>` провайдера (`bg-white dark:bg-slate-900`).
+     - `<select>` провайдера (`bg-white dark:bg-slate-900`) с группировкой через `<optgroup>`: **«Прямые провайдеры»** (OpenAI, Google, Anthropic, DeepSeek, xAI, Qwen, Mistral) и **«Шлюзы и роутеры»** (Groq, OpenRouter, RouterAI, свой шлюз Custom URL).
      - `<input type="url">` для Base URL (`font-mono bg-white dark:bg-slate-900`) + поясняющий текст `text-[11px] text-slate-400`.
      - **Блок MCP-сервера по флажку (`pt-1.5 border-t border-slate-200/70 dark:border-slate-800/70`):** чекбокс `accent-blue-600 w-3.5 h-3.5` с подписью «Подключить MCP-сервер» (и пометкой `(указан)`, если URL заполнен). Поля «MCP-сервер (URL, необязательно)» и «Bearer-токен MCP (необязательно)» отображаются **только когда флажок отмечен**; изначально флажок включён, если URL или Bearer-токен MCP уже сохранены.
 5. **Пояснительный абзац (`text-[11px] text-slate-500 dark:text-slate-400`):** указывает имя модели эхо-проверки и поведение при подключённом MCP-сервере.

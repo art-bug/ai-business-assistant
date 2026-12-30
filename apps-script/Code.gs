@@ -10,6 +10,7 @@ var FD_PROVIDER_URLS = {
   xai: 'https://api.x.ai/v1',
   qwen: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
   mistral: 'https://api.mistral.ai/v1',
+  groq: 'https://api.groq.com/openai/v1',
   openrouter: 'https://openrouter.ai/api/v1',
   routerai: 'https://routerai.ru/api/v1',
 };
@@ -217,8 +218,17 @@ function fdCalcCostUsd_(model, promptTokens, completionTokens) {
   return Math.round(cost * 1000000) / 1000000;
 }
 
+function fdGetUsdToRub_() {
+  var saved = fdReadJson_('fd_settings', null);
+  var raw = saved && typeof saved === 'object' ? Number(saved.usdToRubRate) : NaN;
+  if (isFinite(raw) && raw > 0 && raw <= 100000) {
+    return Math.round(raw * 100) / 100;
+  }
+  return FD_USD_TO_RUB;
+}
+
 function fdUsdToRub_(usd) {
-  return Math.round(usd * FD_USD_TO_RUB * 100) / 100;
+  return Math.round(usd * fdGetUsdToRub_() * 100) / 100;
 }
 
 function fdParseQuery_(qs) {
@@ -354,6 +364,7 @@ function fdDefaultSettings_() {
     googleRedirectUri: callbackUrl,
     googleConnected: true,
     googleVerifyMessage: 'В Apps Script используется встроенный доступ к вашему Google Календарю.',
+    usdToRubRate: FD_USD_TO_RUB,
   };
 }
 
@@ -439,6 +450,7 @@ function fdGetPublicSettings_() {
     googleConnected: true,
     googleVerifyMessage: s.googleVerifyMessage || 'В Apps Script используется встроенный доступ к Google Календарю.',
     effectiveCallbackUrl: callbackUrl,
+    usdToRubRate: fdGetUsdToRub_(),
   };
 }
 
@@ -561,6 +573,9 @@ function fdApiDispatch(method, rawUrl, bodyJson) {
     // Settings
     if (m === 'POST' && p === '/api/settings/model-preferences') {
       return fdOk_(fdSaveModelPreferences(body));
+    }
+    if (m === 'POST' && p === '/api/settings/currency-rate') {
+      return fdOk_(fdSaveCurrencyRate_(body));
     }
     if (m === 'POST' && p === '/api/settings/openai') {
       return fdOk_(fdSaveOpenAi(body));
@@ -805,6 +820,19 @@ function fdSaveModelPreferences(payload) {
       s.reasoningByModel[s.openaiModel] = payload.reasoningEffort;
     }
   }
+  fdWriteJson_('fd_settings', s);
+  return { settings: fdGetPublicSettings_() };
+}
+
+function fdSaveCurrencyRate_(payload) {
+  var raw = payload ? payload.usdToRubRate : NaN;
+  var rate = typeof raw === 'number' ? raw : Number(raw);
+  if (!isFinite(rate) || rate <= 0 || rate > 100000) {
+    throw new Error('Укажите корректный курс USD → RUB (от 0.01 до 100000)');
+  }
+  var normalized = Math.round(rate * 100) / 100;
+  var s = fdGetSettingsRaw_();
+  s.usdToRubRate = normalized;
   fdWriteJson_('fd_settings', s);
   return { settings: fdGetPublicSettings_() };
 }

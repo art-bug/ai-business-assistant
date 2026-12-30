@@ -11,6 +11,7 @@ export type ApiProviderId =
   | 'xai'
   | 'qwen'
   | 'mistral'
+  | 'groq'
   | 'openrouter'
   | 'routerai'
   | 'custom';

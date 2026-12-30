@@ -1356,20 +1356,45 @@ export function SettingsView({
                             }
                             className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium outline-none focus:border-blue-500 cursor-pointer"
                           >
-                            {API_PROVIDER_PRESETS.map((preset) => (
-                              <option key={preset.id} value={preset.id}>
-                                {preset.id === 'openai'
-                                  ? language === 'ru'
-                                    ? `${preset.label} (по умолчанию)`
-                                    : `${preset.label} (default)`
-                                  : preset.label}
+                            <optgroup
+                              label={
+                                language === 'ru'
+                                  ? 'Прямые провайдеры'
+                                  : 'Direct providers'
+                              }
+                            >
+                              {API_PROVIDER_PRESETS.filter((p) => !p.isGateway).map(
+                                (preset) => (
+                                  <option key={preset.id} value={preset.id}>
+                                    {preset.id === 'openai'
+                                      ? language === 'ru'
+                                        ? `${preset.label} (по умолчанию)`
+                                        : `${preset.label} (default)`
+                                      : preset.label}
+                                  </option>
+                                ),
+                              )}
+                            </optgroup>
+                            <optgroup
+                              label={
+                                language === 'ru'
+                                  ? 'Шлюзы и роутеры'
+                                  : 'Gateways & routers'
+                              }
+                            >
+                              {API_PROVIDER_PRESETS.filter((p) => p.isGateway).map(
+                                (preset) => (
+                                  <option key={preset.id} value={preset.id}>
+                                    {preset.label}
+                                  </option>
+                                ),
+                              )}
+                              <option value="custom">
+                                {language === 'ru'
+                                  ? 'Свой шлюз (Custom URL)'
+                                  : 'Custom gateway URL'}
                               </option>
-                            ))}
-                            <option value="custom">
-                              {language === 'ru'
-                                ? 'Свой шлюз (Custom URL)'
-                                : 'Custom gateway URL'}
-                            </option>
+                            </optgroup>
                           </select>
                         </div>
 

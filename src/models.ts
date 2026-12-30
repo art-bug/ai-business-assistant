@@ -21,6 +21,7 @@ export const DEFAULT_XAI_BASE_URL = 'https://api.x.ai/v1';
 export const DEFAULT_QWEN_BASE_URL =
   'https://dashscope-intl.aliyuncs.com/compatible-mode/v1';
 export const DEFAULT_MISTRAL_BASE_URL = 'https://api.mistral.ai/v1';
+export const DEFAULT_GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
 export const DEFAULT_OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 export const DEFAULT_ROUTERAI_BASE_URL = 'https://routerai.ru/api/v1';
 
@@ -66,6 +67,12 @@ export const API_PROVIDER_PRESETS: ApiProviderPreset[] = [
     id: 'mistral',
     label: 'Mistral',
     baseUrl: DEFAULT_MISTRAL_BASE_URL,
+  },
+  {
+    id: 'groq',
+    label: 'Groq',
+    baseUrl: DEFAULT_GROQ_BASE_URL,
+    isGateway: true,
   },
   {
     id: 'openrouter',
@@ -451,6 +458,7 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   mistralai: 'Mistral',
   'meta-llama': 'Meta',
   meta: 'Meta',
+  groq: 'Groq',
   perplexity: 'Perplexity',
   moonshotai: 'Moonshot',
   cohere: 'Cohere',
@@ -1096,7 +1104,13 @@ export function getDefaultEchoCheckModelId(
   const apiProvider = detectApiProvider(baseUrl);
   const options = getEchoCheckModels(baseUrl, availableModelIds);
 
-  if (apiProvider === 'openai' || apiProvider === 'openrouter' || apiProvider === 'routerai' || apiProvider === 'custom') {
+  if (
+    apiProvider === 'openai' ||
+    apiProvider === 'groq' ||
+    apiProvider === 'openrouter' ||
+    apiProvider === 'routerai' ||
+    apiProvider === 'custom'
+  ) {
     const exactOpenAiLuna = options.find(
       (m) =>
         m.provider === 'openai' &&

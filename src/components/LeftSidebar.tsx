@@ -482,7 +482,7 @@ export function LeftSidebar({
   );
 
   const renderIconRailContent = () => (
-    <div className="relative flex-1 min-h-0 w-full flex flex-col bg-white dark:bg-slate-900">
+    <div className="relative flex-1 min-h-0 w-full flex flex-col overflow-x-hidden bg-white dark:bg-slate-900">
       {/* Thin left-edge hover sensor (x = 0..8px). Hovering any centered rail icon (x ≈ 14..50px) does NOT touch this zone. */}
       {!overlayOpen && !collapsed && (
         <div
@@ -540,8 +540,8 @@ export function LeftSidebar({
           <div
             ref={railChatsRef}
             onScroll={(e) => handleListScroll('chats', 'rail', e.currentTarget)}
-            className={`flex-1 min-h-0 w-full py-2 flex flex-col items-center gap-1.5 ${
-              generalChats.length > 0 ? 'overflow-y-auto [scrollbar-width:thin]' : 'overflow-hidden'
+            className={`flex-1 min-h-0 w-full py-2 flex flex-col items-center gap-1.5 overflow-x-hidden ${
+              generalChats.length > 0 ? 'overflow-y-auto [scrollbar-width:thin]' : 'overflow-y-hidden'
             }`}
           >
             {generalChats.map((chat) => {
@@ -586,7 +586,7 @@ export function LeftSidebar({
         <div
           ref={railToolsRef}
           onScroll={(e) => handleListScroll('tools', 'rail', e.currentTarget)}
-          className="flex-1 min-h-0 w-full overflow-y-auto [scrollbar-width:thin] py-2 flex flex-col items-center gap-1.5"
+          className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden [scrollbar-width:thin] py-2 flex flex-col items-center gap-1.5"
         >
           {TOOL_ITEMS.map(({ id, icon: Icon }) => {
             const targetChatId = `tool-${id}`;

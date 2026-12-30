@@ -97,7 +97,7 @@ description: Common design system and UI architecture skill for high-density AI 
    - **Раскрытие в режиме icon rail:** тонкая сенсорная зона у самого левого края (`w-2`, `x = 0..8px`), чтобы наведение на иконки внутри рейла не вызывало случайного раскрытия. Drawer выезжает поверх контента через GPU-композицию (`transform: translateX(0|-100%)`, `opacity`, `willChange: 'transform, opacity'`, `220ms cubic-bezier(0.16, 1, 0.3, 1)`), не вызывая reflow соседних колонок.
    - **Структура панели:**
      - Верх: сегментный переключатель вкладок `Чаты | Инструменты`.
-     - Центр: прокручиваемый список (`overflow-y-auto`, в рейле с `[scrollbar-width:thin]`, при пустом списке — `overflow-hidden`). **Позиция прокрутки (`scrollTop` + `atBottom`) синхронизируется** между полной панелью, рейлом и выдвижным drawer.
+     - Центр: прокручиваемый список (`overflow-y-auto`, в рейле — с `overflow-x-hidden` и `[scrollbar-width:thin]`, при пустом списке — `overflow-hidden`). **Горизонтальный скролл в левой панели при сворачивании в иконки строго запрещён** (`overflow-x-hidden` на контейнере рейла и обоих списках). **Позиция прокрутки (`scrollTop` + `atBottom`) синхронизируется** между полной панелью, рейлом и выдвижным drawer.
      - **Скрытые точки меню в списке чатов:** кнопка с иконкой `MoreVertical` (`w-3.5 h-3.5`, `p-1 ml-1 rounded`) **полностью скрыта по умолчанию** (`opacity-0`) и плавно появляется (`transition-opacity duration-150`) только при наведении на строку (`group-hover:opacity-100`), фокусе с клавиатуры (`focus-visible:opacity-100`) или пока меню этого чата открыто (`opacity-100`).
      - Низ области списка чатов: кнопка «Новый чат» (`border border-dashed border-blue-500/50 text-blue-600`).
      - Футер панели: две равноширинные кнопки `Админка` (активная — `bg-orange-600 text-white`) и `Настройки` (активная — `bg-blue-600 text-white`).
@@ -108,6 +108,7 @@ description: Common design system and UI architecture skill for high-density AI 
    - При пустом чате вертикальная прокрутка отключается.
    - Пузыри сообщений `rounded-xl px-3 py-2 text-xs leading-relaxed` (`max-w-[94%]`); пользователь — `bg-blue-600 text-white`, ассистент — нейтральная карточка с раскрываемыми шагами рассуждений.
    - Курсор потокового ввода: `w-1.5 h-3.5 bg-blue-600 dark:bg-blue-400 animate-pulse`.
+   - **Отдельный драфт для каждого чата:** черновик поля ввода хранится раздельно по `chatId` (`draftsByChatId: Record<string, string>`). При переключении между чатами и инструментами набранный текст не теряется и не переносится в другой чат; после отправки очищается только черновик активного чата.
    - Нижний композер: `relative rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2 focus-within:border-blue-500 transition-colors`.
    - **Выбор модели в чате (стилистика и структура):**
      - *Кнопка-триггер* в нижней панели композера (`border-t border-slate-200/70 dark:border-slate-800/80 pt-1.5 mt-1`): `inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] font-medium min-w-0 max-w-full cursor-pointer`; слева `Cpu w-3 h-3 text-slate-400`, название модели с `truncate`, справа `ChevronDown w-3 h-3 opacity-60`. Открытое состояние: `bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-slate-100`; в покое: `text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/80`.
@@ -117,6 +118,7 @@ description: Common design system and UI architecture skill for high-density AI 
      - *Список (`max-h-64 overflow-y-auto px-1 space-y-1`):* при нескольких провайдерах модели объединяются в сворачиваемые группы (`rounded-lg overflow-hidden`, заголовок `bg-slate-50/80 dark:bg-slate-800/50 px-2.5 py-1.5` с `ChevronDown`/`ChevronRight w-3 h-3`, названием `text-[11px] font-semibold`, синей точкой `w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400` если в группе активная модель, и счётчиком `font-mono tabular-nums text-[10px] text-slate-400`). При поиске группы раскрываются автоматически.
      - *Строка модели (`role="option"`):* `w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left`; внутри 2 строки: название (`text-xs font-medium truncate`) и описание/уровень (`text-[10px] text-slate-400 dark:text-slate-500 truncate`). Активная строка: `bg-slate-100 dark:bg-slate-800` + `Check w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0`.
    - **Переключатель рассуждений (рядом с моделью):** такой же компактный триггер `px-1.5 py-1 rounded-md text-[11px] font-medium` и поповер вверх `rounded-xl shadow-2xl p-3 space-y-2.5` (ползунок с сеткой уровней для OpenAI или адаптивный список режимов для других провайдеров).
+   - **Авто-закрытие поповеров модели/рассуждений при вводе:** при клике или фокусе в поле ввода сообщения (`textarea` — `onMouseDown` и `onFocus` → `setOpenMenu(null)`) открытая панель выбора модели или уровня рассуждений автоматически закрывается, чтобы не перекрывать переписку во время набора текста.
 4. **Правая рабочая область (`<main>`):**
    - `flex-1 min-w-0 h-full overflow-hidden bg-white dark:bg-slate-900`.
    - Для адаптации внутренних карточек и тулбаров к ширине колонки используются container queries (`@container`, `@[540px]:...`).
@@ -142,5 +144,6 @@ description: Common design system and UI architecture skill for high-density AI 
 - [ ] Все числа, токены, таймеры, цены и даты используют `font-mono tabular-nums`.
 - [ ] Никаких `window.alert` / `window.confirm` — все опасные действия проходят через `ConfirmDeleteButton`.
 - [ ] В покое карточки плоские (`border`), тени используются только на поповерах, меню и drawer.
-- [ ] Нет горизонтального переполнения экрана; длинный текст уходит в `truncate` или `break-words`.
+- [ ] Нет горизонтального переполнения экрана; в режиме icon rail левой панели строго запрещён горизонтальный скролл (`overflow-x-hidden`); длинный текст уходит в `truncate` или `break-words`.
+- [ ] У каждого чата независимый черновик ввода (`draftsByChatId`), сохраняющийся при переключении между чатами.
 - [ ] У всех сворачиваемых панелей плавные переходы без layout-скачков.
